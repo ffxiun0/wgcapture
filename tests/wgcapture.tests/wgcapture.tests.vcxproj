@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|Win32">
+      <Configuration>Debug</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|Win32">
+      <Configuration>Release</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>18.0</VCProjectVersion>
+    <ProjectGuid>{462BE8B8-72F4-4E72-8CEA-F8925D7D1848}</ProjectGuid>
+    <Keyword>Win32Proj</Keyword>
+    <RootNamespace>wgcapturetests</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <ProjectSubType>NativeUnitTestProject</ProjectSubType>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Label="Configuration" Condition="'$(Configuration)'=='Debug'">
+    <UseDebugLibraries>true</UseDebugLibraries>
+  </PropertyGroup>
+  <PropertyGroup Label="Configuration" Condition="'$(Configuration)'=='Release'">
+    <UseDebugLibraries>false</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup>
+    <WgcOutputCategory>tests</WgcOutputCategory>
+  </PropertyGroup>
+  <Import Project="..\..\common\cpp.props" />
+  <PropertyGroup>
+    <WgcNativeDir>$(WgcRoot)outputs\wgcapture\$(Platform)\$(Configuration)\</WgcNativeDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(WgcRoot)wgcapture;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="ApiTests.cpp" />
+    <ClCompile Include="CaptureTests.cpp" />
+    <ClCompile Include="CrashHandler.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="test_window.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\wgcapture\wgcapture.vcxproj">
+      <Project>{D4D66806-C518-4228-99A9-A330ED5629C4}</Project>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- テスト対象の wgcapture.dll をテスト DLL と同じフォルダーへコピーする -->
+  <Target Name="CopyWgcaptureNative" AfterTargets="Build">
+    <ItemGroup>
+      <WgcNativeFile Include="$(WgcNativeDir)wgcapture.dll;$(WgcNativeDir)wgcapture.pdb" />
+    </ItemGroup>
+    <Copy SourceFiles="@(WgcNativeFile)" DestinationFolder="$(OutDir)" Condition="Exists('%(FullPath)')" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

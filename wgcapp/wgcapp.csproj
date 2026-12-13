@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- 中間ファイルを outputs 配下に置くため、Microsoft.Common.props より前に設定する -->
+  <PropertyGroup>
+    <BaseIntermediateOutputPath>..\outputs\wgcapp\obj\</BaseIntermediateOutputPath>
+  </PropertyGroup>
+  <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">x86</Platform>
+    <ProjectGuid>{B1529D71-DF9A-437C-AFC3-119913AB0821}</ProjectGuid>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>wgcapp</RootNamespace>
+    <AssemblyName>wgcapp</AssemblyName>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <FileAlignment>512</FileAlignment>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <Deterministic>true</Deterministic>
+    <LangVersion>7.3</LangVersion>
+    <!-- 動作確認対象の x86 DLL を使う -->
+    <PlatformTarget>x86</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <OutputPath>..\outputs\wgcapp\x86\$(Configuration)\</OutputPath>
+    <IntermediateOutputPath>..\outputs\wgcapp\obj\x86\$(Configuration)\</IntermediateOutputPath>
+    <WgcNativeDir>..\outputs\wgcapture\Win32\$(Configuration)\</WgcNativeDir>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|x86' ">
+    <DebugSymbols>true</DebugSymbols>
+    <DebugType>full</DebugType>
+    <Optimize>false</Optimize>
+    <DefineConstants>DEBUG;TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|x86' ">
+    <DebugType>pdbonly</DebugType>
+    <Optimize>true</Optimize>
+    <DefineConstants>TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="DisplayConvert.cs" />
+    <Compile Include="ExrWriter.cs" />
+    <Compile Include="MainForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="MainForm.Designer.cs">
+      <DependentUpon>MainForm.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Program.cs" />
+    <Compile Include="Properties\AssemblyInfo.cs" />
+    <Compile Include="StatusText.cs" />
+    <Compile Include="WindowList.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="App.config" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\wgcdotnet\wgcdotnet.csproj">
+      <Project>{7E3A5C21-4B8D-4F6A-9C2E-1D0B6A8F4E53}</Project>
+      <Name>wgcdotnet</Name>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+  <!-- wgcapture.dll (x86) を出力先へコピーする。先に wgcapture を Win32 でビルドしておくこと -->
+  <Target Name="CopyWgcaptureNative" AfterTargets="Build">
+    <ItemGroup>
+      <WgcNativeFile Include="$(WgcNativeDir)wgcapture.dll;$(WgcNativeDir)wgcapture.pdb" />
+    </ItemGroup>
+    <Warning Condition="!Exists('$(WgcNativeDir)wgcapture.dll')" Text="wgcapture.dll (Win32 $(Configuration)) が見つかりません: $(WgcNativeDir)" />
+    <Copy SourceFiles="@(WgcNativeFile)" DestinationFolder="$(OutputPath)" Condition="Exists('%(FullPath)')" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

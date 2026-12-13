@@ -1,0 +1,12 @@
+# 生成物
+/outputs/
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+*.VC.db
+*.VC.opendb
+*.aps
+ipch/
+TestResults/

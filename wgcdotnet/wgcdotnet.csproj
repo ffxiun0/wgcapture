@@ -1,0 +1,35 @@
+<Project>
+
+  <!-- 中間ファイルを outputs 配下に置くため、Sdk.props より前に設定する -->
+  <PropertyGroup>
+    <BaseIntermediateOutputPath>..\outputs\wgcdotnet\obj\</BaseIntermediateOutputPath>
+  </PropertyGroup>
+
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+
+  <!-- wgcapture.dll の .NET ラッパー。コードは .NET Framework 4.8 (C# 7.3) でもコンパイルできる範囲で書く -->
+  <PropertyGroup>
+    <TargetFrameworks>net10.0-windows;net48-windows</TargetFrameworks>
+    <OutputType>Library</OutputType>
+    <AssemblyName>wgcdotnet</AssemblyName>
+    <RootNamespace>wgcdotnet</RootNamespace>
+    <LangVersion>7.3</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Deterministic>true</Deterministic>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- wgcapture.dll は x86 / x64 の両方があるので AnyCPU -->
+    <Platforms>AnyCPU</Platforms>
+    <BaseOutputPath>..\outputs\wgcdotnet\bin\</BaseOutputPath>
+
+    <Product>wgcapture</Product>
+    <Description>.NET wrapper for wgcapture.dll</Description>
+    <Copyright>Copyright (C) 2026 ffxiun0</Copyright>
+    <Authors>ffxiun0</Authors>
+    <FileVersion>1.0.0.1</FileVersion>
+    <Version>1.0.0.1</Version>
+  </PropertyGroup>
+
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+
+</Project>
