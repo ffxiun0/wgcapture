@@ -17,27 +17,47 @@
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
     <Deterministic>true</Deterministic>
     <LangVersion>7.3</LangVersion>
-    <!-- 動作確認対象の x86 DLL を使う -->
-    <PlatformTarget>x86</PlatformTarget>
-    <Prefer32Bit>false</Prefer32Bit>
-    <OutputPath>..\outputs\wgcapp\x86\$(Configuration)\</OutputPath>
-    <IntermediateOutputPath>..\outputs\wgcapp\obj\x86\$(Configuration)\</IntermediateOutputPath>
-    <WgcNativeDir>..\outputs\wgcapture\Win32\$(Configuration)\</WgcNativeDir>
+    <!-- 出力先設定 -->
+    <OutputPath>..\outputs\wgcapp\$(Platform)\$(Configuration)\</OutputPath>
+    <IntermediateOutputPath>..\outputs\wgcapp\obj\$(Platform)\$(Configuration)\</IntermediateOutputPath>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|x64' ">
+    <DebugSymbols>true</DebugSymbols>
+    <DebugType>full</DebugType>
+    <Optimize>false</Optimize>
+    <DefineConstants>DEBUG;TRACE</DefineConstants>
+    <PlatformTarget>x64</PlatformTarget>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+    <CppPlatform>x64</CppPlatform>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|x64' ">
+    <DebugType>pdbonly</DebugType>
+    <Optimize>true</Optimize>
+    <DefineConstants>TRACE</DefineConstants>
+    <PlatformTarget>x64</PlatformTarget>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+    <CppPlatform>x64</CppPlatform>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|x86' ">
     <DebugSymbols>true</DebugSymbols>
     <DebugType>full</DebugType>
     <Optimize>false</Optimize>
     <DefineConstants>DEBUG;TRACE</DefineConstants>
+    <PlatformTarget>x86</PlatformTarget>
     <ErrorReport>prompt</ErrorReport>
     <WarningLevel>4</WarningLevel>
+    <CppPlatform>Win32</CppPlatform>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|x86' ">
     <DebugType>pdbonly</DebugType>
     <Optimize>true</Optimize>
     <DefineConstants>TRACE</DefineConstants>
+    <PlatformTarget>x86</PlatformTarget>
     <ErrorReport>prompt</ErrorReport>
     <WarningLevel>4</WarningLevel>
+    <CppPlatform>Win32</CppPlatform>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="System" />
@@ -69,12 +89,15 @@
     </ProjectReference>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
-  <!-- wgcapture.dll (x86) を出力先へコピーする。先に wgcapture を Win32 でビルドしておくこと -->
+  <!-- wgcapture.dll を出力先へコピーする。先に wgcapture ビルドしておくこと -->
+  <PropertyGroup>
+    <WgcNativeDir>..\outputs\wgcapture\$(CppPlatform)\$(Configuration)\</WgcNativeDir>
+  </PropertyGroup>
   <Target Name="CopyWgcaptureNative" AfterTargets="Build">
     <ItemGroup>
       <WgcNativeFile Include="$(WgcNativeDir)wgcapture.dll;$(WgcNativeDir)wgcapture.pdb" />
     </ItemGroup>
-    <Warning Condition="!Exists('$(WgcNativeDir)wgcapture.dll')" Text="wgcapture.dll (Win32 $(Configuration)) が見つかりません: $(WgcNativeDir)" />
+    <Warning Condition="!Exists('$(WgcNativeDir)wgcapture.dll')" Text="wgcapture.dll ($(CppPlatform) $(Configuration)) が見つかりません: $(WgcNativeDir)" />
     <Copy SourceFiles="@(WgcNativeFile)" DestinationFolder="$(OutputPath)" Condition="Exists('%(FullPath)')" SkipUnchangedFiles="true" />
   </Target>
 </Project>
