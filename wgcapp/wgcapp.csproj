@@ -1,9 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
-  <!-- 中間ファイルを outputs 配下に置くため、Microsoft.Common.props より前に設定する -->
-  <PropertyGroup>
-    <BaseIntermediateOutputPath>..\outputs\wgcapp\obj\</BaseIntermediateOutputPath>
-  </PropertyGroup>
   <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
   <PropertyGroup>
     <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
@@ -17,9 +13,6 @@
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
     <Deterministic>true</Deterministic>
     <LangVersion>7.3</LangVersion>
-    <!-- 出力先設定 -->
-    <OutputPath>..\outputs\wgcapp\$(Platform)\$(Configuration)\</OutputPath>
-    <IntermediateOutputPath>..\outputs\wgcapp\obj\$(Platform)\$(Configuration)\</IntermediateOutputPath>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|x64' ">
     <DebugSymbols>true</DebugSymbols>
@@ -29,7 +22,6 @@
     <PlatformTarget>x64</PlatformTarget>
     <ErrorReport>prompt</ErrorReport>
     <WarningLevel>4</WarningLevel>
-    <CppPlatform>x64</CppPlatform>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|x64' ">
     <DebugType>pdbonly</DebugType>
@@ -38,7 +30,6 @@
     <PlatformTarget>x64</PlatformTarget>
     <ErrorReport>prompt</ErrorReport>
     <WarningLevel>4</WarningLevel>
-    <CppPlatform>x64</CppPlatform>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|x86' ">
     <DebugSymbols>true</DebugSymbols>
@@ -48,7 +39,6 @@
     <PlatformTarget>x86</PlatformTarget>
     <ErrorReport>prompt</ErrorReport>
     <WarningLevel>4</WarningLevel>
-    <CppPlatform>Win32</CppPlatform>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|x86' ">
     <DebugType>pdbonly</DebugType>
@@ -57,7 +47,6 @@
     <PlatformTarget>x86</PlatformTarget>
     <ErrorReport>prompt</ErrorReport>
     <WarningLevel>4</WarningLevel>
-    <CppPlatform>Win32</CppPlatform>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="System" />
@@ -84,20 +73,17 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\wgcdotnet\wgcdotnet.csproj">
-      <Project>{7E3A5C21-4B8D-4F6A-9C2E-1D0B6A8F4E53}</Project>
+      <Project>{9a06fc7b-2a0c-c684-c4a2-9f682d439f58}</Project>
       <Name>wgcdotnet</Name>
     </ProjectReference>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
   <!-- wgcapture.dll を出力先へコピーする。先に wgcapture ビルドしておくこと -->
-  <PropertyGroup>
-    <WgcNativeDir>..\outputs\wgcapture\$(CppPlatform)\$(Configuration)\</WgcNativeDir>
-  </PropertyGroup>
   <Target Name="CopyWgcaptureNative" AfterTargets="Build">
     <ItemGroup>
-      <WgcNativeFile Include="$(WgcNativeDir)wgcapture.dll;$(WgcNativeDir)wgcapture.pdb" />
+      <WgcNativeFile Include="$(OutputNativeDir)wgcapture.dll;$(OutputNativeDir)wgcapture.pdb" />
     </ItemGroup>
-    <Warning Condition="!Exists('$(WgcNativeDir)wgcapture.dll')" Text="wgcapture.dll ($(CppPlatform) $(Configuration)) が見つかりません: $(WgcNativeDir)" />
+    <Warning Condition="!Exists('$(OutputNativeDir)wgcapture.dll')" Text="wgcapture.dll ($(NativePlatform) $(Configuration)) が見つかりません: $(WgcNativeDir)" />
     <Copy SourceFiles="@(WgcNativeFile)" DestinationFolder="$(OutputPath)" Condition="Exists('%(FullPath)')" SkipUnchangedFiles="true" />
   </Target>
 </Project>

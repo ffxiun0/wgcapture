@@ -1,15 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   C++ プロジェクト共通設定。各 vcxproj の Microsoft.Cpp.props の後で Import する。
-  OutputName にプロジェクトの出力カテゴリ (wgcapture / tests / work) を設定してから Import すること。
 -->
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
-  <PropertyGroup>
-    <WgcRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\'))</WgcRoot>
-    <WgcOutputCategory Condition="'$(WgcOutputCategory)' == ''">$(ProjectName)</WgcOutputCategory>
-    <OutDir>$(WgcRoot)outputs\$(WgcOutputCategory)\$(Platform)\$(Configuration)\</OutDir>
-    <IntDir>$(WgcRoot)outputs\$(WgcOutputCategory)\obj\$(ProjectName)\$(Platform)\$(Configuration)\</IntDir>
-  </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
       <LanguageStandard>stdcpp20</LanguageStandard>

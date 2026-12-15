@@ -1,0 +1,21 @@
+<Project>
+  <PropertyGroup>
+    <OutputRootDir>$(MSBuildThisFileDirectory)outputs\</OutputRootDir>
+    <OutputProjectDir>$(OutputRootDir)$(MSBuildProjectName)\</OutputProjectDir>
+
+    <ArchName>$(Platform)</ArchName>
+    <ArchName Condition="'$(Platform)' == 'Win32'">x86</ArchName>
+
+    <OutputNativeDir>$(OutputRootDir)native\$(ArchName)\$(Configuration)\</OutputNativeDir>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.csproj'">
+    <BaseOutputPath>$(OutputProjectDir)bin\</BaseOutputPath>
+    <BaseIntermediateOutputPath>$(OutputProjectDir)obj\</BaseIntermediateOutputPath>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.vcxproj'">
+    <OutDir>$(OutputNativeDir)</OutDir>
+    <IntDir>$(OutputProjectDir)\obj\$(ArchName)\$(Configuration)\</IntDir>
+  </PropertyGroup>
+</Project>

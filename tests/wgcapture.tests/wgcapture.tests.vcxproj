@@ -42,16 +42,10 @@
   <ImportGroup Label="PropertySheets">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
-  <PropertyGroup>
-    <WgcOutputCategory>tests</WgcOutputCategory>
-  </PropertyGroup>
   <Import Project="..\..\common\cpp.props" />
-  <PropertyGroup>
-    <WgcNativeDir>$(WgcRoot)outputs\wgcapture\$(Platform)\$(Configuration)\</WgcNativeDir>
-  </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
-      <AdditionalIncludeDirectories>$(WgcRoot)wgcapture;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>..\..\wgcapture;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -71,11 +65,4 @@
     </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
-  <!-- テスト対象の wgcapture.dll をテスト DLL と同じフォルダーへコピーする -->
-  <Target Name="CopyWgcaptureNative" AfterTargets="Build">
-    <ItemGroup>
-      <WgcNativeFile Include="$(WgcNativeDir)wgcapture.dll;$(WgcNativeDir)wgcapture.pdb" />
-    </ItemGroup>
-    <Copy SourceFiles="@(WgcNativeFile)" DestinationFolder="$(OutDir)" Condition="Exists('%(FullPath)')" SkipUnchangedFiles="true" />
-  </Target>
 </Project>
