@@ -83,7 +83,7 @@
     <ItemGroup>
       <WgcNativeFile Include="$(OutputNativeDir)wgcapture.dll;$(OutputNativeDir)wgcapture.pdb" />
     </ItemGroup>
-    <Warning Condition="!Exists('$(OutputNativeDir)wgcapture.dll')" Text="wgcapture.dll ($(NativePlatform) $(Configuration)) が見つかりません: $(WgcNativeDir)" />
+    <Warning Condition="!Exists('$(OutputNativeDir)wgcapture.dll')" Text="wgcapture.dll ($(ArchName) $(Configuration)) が見つかりません: $(OutputNativeDir)" />
     <Copy SourceFiles="@(WgcNativeFile)" DestinationFolder="$(OutputPath)" Condition="Exists('%(FullPath)')" SkipUnchangedFiles="true" />
   </Target>
 </Project>
