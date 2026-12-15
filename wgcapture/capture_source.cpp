@@ -472,7 +472,15 @@ namespace wgcapture
             return WGC_STATUS_DEVICE_LOST;
         if (closed_ || !IsWindow(hwnd_))
             return WGC_STATUS_WINDOW_CLOSED;
+        if (restartFailed_)
+            return RestartFailedStatus();
         return WGC_STATUS_OK;
+    }
+
+    DWORD CaptureSource::RestartFailedStatus() const
+    {
+        const DWORD status = StatusFromHResult(lastHResult_);
+        return status == WGC_STATUS_OK ? WGC_STATUS_ERROR : status;
     }
 
     HRESULT CaptureSource::LastHResult()
@@ -643,7 +651,7 @@ namespace wgcapture
         }
         if (restartFailed_)
         {
-            image.SetError(StatusFromHResult(lastHResult_) == WGC_STATUS_OK ? WGC_STATUS_ERROR : StatusFromHResult(lastHResult_), lastHResult_);
+            image.SetError(RestartFailedStatus(), lastHResult_);
             return;
         }
         if (!arrived)

@@ -119,7 +119,8 @@ WGC_API WGC_Session* WGC_CALL WGC_Session_CreateForWindow(HWND hwnd, const WGC_S
 /* キャプチャを停止して解放する */
 WGC_API void WGC_CALL WGC_Session_Release(WGC_Session* session);
 
-/* 作成結果、または現在の状態 (対象ウィンドウが閉じられた等) を返す */
+/* 作成結果、または現在の状態 (対象ウィンドウが閉じられた等) を返す。作成後に WGC_STATUS_OK 以外になったら、
+   以後の Capture は成功しないので WGC_Session を解放すること (対象ウィンドウが残っていれば作り直せる) */
 WGC_API DWORD WGC_CALL WGC_Session_GetStatus(WGC_Session* session);
 
 /* 直近のエラーの HRESULT を返す (エラーがなければ S_OK) */

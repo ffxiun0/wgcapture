@@ -43,7 +43,7 @@ namespace wgcapture
         // セッションを停止する (複数回呼んでもよい)
         void Close();
 
-        // 現在の状態 (WGC_STATUS_OK / WINDOW_CLOSED / DEVICE_LOST)
+        // 現在の状態 (WGC_STATUS_OK / WINDOW_CLOSED / DEVICE_LOST、セッションの作り直しに失敗していればその理由)
         DWORD Status();
         HRESULT LastHResult();
 
@@ -65,6 +65,8 @@ namespace wgcapture
         void OnFrameArrived(const winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool& pool, uint64_t generation);
         void OnItemClosed();
         void MarkDeviceLost(HRESULT hr);
+        // 作り直しに失敗した理由 (OK にはならない)。restartFailed_ のとき、device_->Mutex() 保持中に呼ぶ
+        DWORD RestartFailedStatus() const;
         // latest_ の box の範囲を ready_ へコピーする (GPU に発行するだけで完了は待たない)。device_->Mutex() 保持中に呼ぶ
         void StageReady(const D3D11_BOX& box);
 
