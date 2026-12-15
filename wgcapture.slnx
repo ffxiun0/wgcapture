@@ -3,14 +3,12 @@
     <Platform Name="x64" />
     <Platform Name="x86" />
   </Configurations>
-  <Folder Name="/tests/">
-    <Project Path="tests/wgcapture.tests/wgcapture.tests.vcxproj" Id="462be8b8-72f4-4e72-8cea-f8925d7d1848" />
-  </Folder>
+  <Project Path="wgcapture/wgcapture.vcxproj" Id="d4d66806-c518-4228-99a9-a330ed5629c4" />
+  <Project Path="wgcapture.tests/wgcapture.tests.vcxproj" Id="462be8b8-72f4-4e72-8cea-f8925d7d1848" />
+  <Project Path="wgcdotnet/wgcdotnet.csproj" />
   <Project Path="wgcapp/wgcapp.csproj" Id="b1529d71-df9a-437c-afc3-119913ab0821">
     <BuildDependency Project="wgcapture/wgcapture.vcxproj" />
     <Platform Solution="*|x64" Project="x64" />
     <Platform Solution="*|x86" Project="x86" />
   </Project>
-  <Project Path="wgcapture/wgcapture.vcxproj" Id="d4d66806-c518-4228-99a9-a330ed5629c4" />
-  <Project Path="wgcdotnet/wgcdotnet.csproj" />
 </Solution>

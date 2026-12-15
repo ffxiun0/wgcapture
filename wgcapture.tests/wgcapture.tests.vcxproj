@@ -42,10 +42,10 @@
   <ImportGroup Label="PropertySheets">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
-  <Import Project="..\..\common\cpp.props" />
+  <Import Project="..\common\cpp.props" />
   <ItemDefinitionGroup>
     <ClCompile>
-      <AdditionalIncludeDirectories>..\..\wgcapture;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>..\wgcapture;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -60,7 +60,7 @@
     <ClInclude Include="test_window.h" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\..\wgcapture\wgcapture.vcxproj">
+    <ProjectReference Include="..\wgcapture\wgcapture.vcxproj">
       <Project>{D4D66806-C518-4228-99A9-A330ED5629C4}</Project>
     </ProjectReference>
   </ItemGroup>
