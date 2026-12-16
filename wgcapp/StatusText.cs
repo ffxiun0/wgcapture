@@ -26,11 +26,11 @@ namespace wgcapp
             }
         }
 
-        public static string Describe(WgcStatus status, int hresult)
+        public static string Describe(WgcException ex)
         {
-            string text = ToText(status) + " (" + (uint)status + ")";
-            if (hresult != 0)
-                text += string.Format(" HRESULT=0x{0:X8}", hresult);
+            string text = ToText(ex.Status) + " (" + (uint)ex.Status + ")";
+            if (ex.NativeHResult != 0)
+                text += string.Format(" HRESULT=0x{0:X8}", ex.NativeHResult);
             return text;
         }
     }

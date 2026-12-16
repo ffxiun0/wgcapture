@@ -98,13 +98,15 @@ namespace wgcapp
             var flags = (borderCheck.Checked ? WgcSessionFlags.ShowBorder : WgcSessionFlags.None) |
                         (cursorCheck.Checked ? WgcSessionFlags.CaptureCursor : WgcSessionFlags.None) |
                         (hdrCheck.Checked ? WgcSessionFlags.Hdr : WgcSessionFlags.None);
-            wgcSession = new WgcSession(item.Handle, flags);
-            double ms = sw.Elapsed.TotalMilliseconds;
-            WgcStatus status = wgcSession.Status;
-            if (status == WgcStatus.Ok)
-                statusLabel.Text = string.Format("キャプチャ開始: {0} (準備 {1:F1} ms)", item.Title, ms);
-            else
-                statusLabel.Text = "キャプチャ開始に失敗: " + StatusText.Describe(status, wgcSession.HResult);
+            try
+            {
+                wgcSession = new WgcSession(item.Handle, flags);
+                statusLabel.Text = string.Format("キャプチャ開始: {0} (準備 {1:F1} ms)", item.Title, sw.Elapsed.TotalMilliseconds);
+            }
+            catch (WgcException ex)
+            {
+                statusLabel.Text = "キャプチャ開始に失敗: " + StatusText.Describe(ex);
+            }
         }
 
         private void CloseWindow()
@@ -140,10 +142,17 @@ namespace wgcapp
 
         private void captureButton_Click(object sender, EventArgs e)
         {
-            if (wgcSession == null)
+            if (currentItem == null)
             {
                 statusLabel.Text = "対象ウィンドウを選択してください";
                 return;
+            }
+            if (wgcSession == null)
+            {
+                // 選択時に開始できなかったので、もう一度試す
+                OpenWindow(currentItem);
+                if (wgcSession == null)
+                    return;
             }
 
             WgcRegion region = regionCombo.SelectedIndex == 1 ? WgcRegion.Client : WgcRegion.Window;
@@ -160,21 +169,26 @@ namespace wgcapp
             double captureMs, dataMs, convertMs = 0;
             string pixelInfo = "";
             Bitmap oldBitmap = null;
-            using (var image = wgcSession.Capture(region, format, waitNew, CaptureTimeoutMs))
+            WgcImage image;
+            try
+            {
+                image = wgcSession.Capture(region, format, waitNew, CaptureTimeoutMs);
+                captureMs = sw.Elapsed.TotalMilliseconds;
+            }
+            catch (WgcException ex)
             {
                 captureMs = sw.Elapsed.TotalMilliseconds;
-                DateTime capturedAt = DateTime.Now;
-                WgcStatus status = image.Status;
-                if (status != WgcStatus.Ok)
-                {
-                    statusLabel.Text = "キャプチャ失敗: " + StatusText.Describe(status, image.HResult);
-                    if (format == WgcFormat.Rgba16F && !hdrCheck.Checked)
-                        statusLabel.Text += " (RGBA16F は「HDR (FP16) で受け取る」が必要)";
-                    dataTimeLabel.Text = string.Format("データ取得 - (Capture {0:F2} ms)", captureMs);
-                    displayTimeLabel.Text = "表示 -";
-                    return;
-                }
+                statusLabel.Text = "キャプチャ失敗: " + StatusText.Describe(ex);
+                if (format == WgcFormat.Rgba16F && !hdrCheck.Checked)
+                    statusLabel.Text += " (RGBA16F は「HDR (FP16) で受け取る」が必要)";
+                dataTimeLabel.Text = string.Format("データ取得 - (Capture {0:F2} ms)", captureMs);
+                displayTimeLabel.Text = "表示 -";
+                return;
+            }
 
+            using (image)
+            {
+                DateTime capturedAt = DateTime.Now;
                 int width = image.Width;
                 int height = image.Height;
                 if (bitmap == null || bitmap.Width != width || bitmap.Height != height || bitmap.PixelFormat != pixelFormat)
@@ -183,31 +197,30 @@ namespace wgcapp
                     bitmap = new Bitmap(width, height, pixelFormat);
                 }
 
-                WgcStatus copyStatus;
-                if (direct)
+                try
                 {
-                    var data = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.WriteOnly, pixelFormat);
-                    try
+                    if (direct)
                     {
-                        copyStatus = image.CopyTo(data.Scan0, data.Stride, data.Stride * height);
+                        var data = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.WriteOnly, pixelFormat);
+                        try
+                        {
+                            image.CopyTo(data.Scan0, data.Stride, data.Stride * height);
+                        }
+                        finally
+                        {
+                            bitmap.UnlockBits(data);
+                        }
+                        dataMs = sw.Elapsed.TotalMilliseconds;
                     }
-                    finally
+                    else
                     {
-                        bitmap.UnlockBits(data);
-                    }
-                    dataMs = sw.Elapsed.TotalMilliseconds;
-                }
-                else
-                {
-                    int rawStride = width * format.BytesPerPixel();
-                    int rawSize = rawStride * height;
-                    if (rawBuffer == null || rawBuffer.Length < rawSize)
-                        rawBuffer = new byte[rawSize];
-                    copyStatus = image.CopyTo(rawBuffer, rawStride);
-                    dataMs = sw.Elapsed.TotalMilliseconds;
+                        int rawStride = width * format.BytesPerPixel();
+                        int rawSize = rawStride * height;
+                        if (rawBuffer == null || rawBuffer.Length < rawSize)
+                            rawBuffer = new byte[rawSize];
+                        image.CopyTo(rawBuffer, rawStride);
+                        dataMs = sw.Elapsed.TotalMilliseconds;
 
-                    if (copyStatus == WgcStatus.Ok)
-                    {
                         var data = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.WriteOnly, pixelFormat);
                         try
                         {
@@ -230,12 +243,11 @@ namespace wgcapp
                         }
                     }
                 }
-
-                if (copyStatus != WgcStatus.Ok)
+                catch (WgcException ex)
                 {
                     saveButton.Enabled = false; // ビットマップの中身が不完全なため
                     bitmapHasHdr = false;
-                    statusLabel.Text = "コピー失敗: " + StatusText.Describe(copyStatus, 0);
+                    statusLabel.Text = "コピー失敗: " + StatusText.Describe(ex);
                     if (oldBitmap != null)
                     {
                         previewBox.Image = bitmap;

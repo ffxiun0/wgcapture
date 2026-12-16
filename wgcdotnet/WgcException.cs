@@ -2,17 +2,24 @@ using System;
 
 namespace wgcdotnet
 {
-    /// <summary>キャプチャの失敗 (<see cref="WgcSessionPool"/> が投げる)。詳細は <see cref="Status"/> で判別する</summary>
+    /// <summary>wgcapture.dll の呼び出しの失敗。原因は <see cref="Status"/> で判別する</summary>
     public class WgcException : Exception
     {
         /// <summary>失敗の原因</summary>
         public WgcStatus Status { get; }
 
+        /// <summary>
+        /// wgcapture.dll が返した HRESULT (原因の調査用。なければ 0)。
+        /// <see cref="Exception.HResult"/> は、0 のとき .NET の既定値になる
+        /// </summary>
+        public int NativeHResult { get; }
+
         /// <summary>status と hresult (なければ 0) を持つ例外を作成する</summary>
         public WgcException(WgcStatus status, int hresult = 0)
-            : base($"Capture failed: {status} (0x{hresult:X8})")
+            : base(hresult != 0 ? $"wgcapture error: {status} (0x{hresult:X8})" : $"wgcapture error: {status}")
         {
             Status = status;
+            NativeHResult = hresult;
             if (hresult != 0)
                 HResult = hresult;
         }

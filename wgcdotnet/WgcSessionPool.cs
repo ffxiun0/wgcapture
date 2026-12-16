@@ -53,24 +53,19 @@ namespace wgcdotnet
             while (true)
             {
                 var session = GetSession(hwnd, out bool reused);
-                var image = session.Capture(region, format, waitNewFrame, timeoutMs);
-                var status = image.Status;
-                if (status == WgcStatus.Ok)
-                    return image;
-
-                var hresult = image.HResult;
-                image.Dispose();
-
-                // 最小化などの一時的な失敗ではセッションを残す
-                if (session.Status != WgcStatus.Ok)
+                try
                 {
+                    return session.Capture(region, format, waitNewFrame, timeoutMs);
+                }
+                catch (WgcException) when (session.Status != WgcStatus.Ok)
+                {
+                    // 最小化などの一時的な失敗ではここに来ないので、セッションは残る
                     Remove(hwnd);
                     // 使い回したセッションが無効になっていたときは、作り直して再試行する
                     // (新規作成したセッションでは再試行しないので、ループは最大 2 回)
-                    if (reused)
-                        continue;
+                    if (!reused)
+                        throw;
                 }
-                throw WgcException.Create(status, hresult);
             }
         }
 
@@ -113,13 +108,6 @@ namespace wgcdotnet
 
             reused = false;
             var session = new WgcSession(hwnd, flags);
-            var status = session.Status;
-            if (status != WgcStatus.Ok)
-            {
-                var hresult = session.HResult;
-                session.Dispose();
-                throw WgcException.Create(status, hresult);
-            }
             pool.Add(hwnd, new Entry { Session = session, LastUsed = clock.ElapsedMilliseconds });
             return session;
         }
