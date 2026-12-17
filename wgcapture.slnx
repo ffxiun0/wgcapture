@@ -11,4 +11,9 @@
     <Platform Solution="*|x64" Project="x64" />
     <Platform Solution="*|x86" Project="x86" />
   </Project>
+  <Project Path="wgcapp/wgcapp.dotnet.csproj">
+    <BuildDependency Project="wgcapture/wgcapture.vcxproj" />
+    <Platform Solution="*|x64" Project="x64" />
+    <Platform Solution="*|x86" Project="x86" />
+  </Project>
 </Solution>
