@@ -136,6 +136,23 @@ extern "C" BOOL WGC_CALL WGC_IsSupported(void)
     }
 }
 
+extern "C" DWORD WGC_CALL WGC_WarmUp(void)
+{
+    try
+    {
+        DWORD status = WGC_STATUS_OK;
+        RunOnMtaThread([&] {
+            if (!CaptureSource::WarmUp())
+                status = WGC_STATUS_NOT_SUPPORTED;
+        });
+        return status;
+    }
+    catch (...)
+    {
+        return StatusFromException();
+    }
+}
+
 // ---------------------------------------------------------------- WGC_Session
 
 extern "C" WGC_Session* WGC_CALL WGC_Session_CreateForWindow(HWND hwnd, const WGC_SessionOptions* options)

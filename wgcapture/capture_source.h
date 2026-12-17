@@ -36,6 +36,10 @@ namespace wgcapture
         // GraphicsCaptureSession::IsSupported の結果 (初回のみ問い合わせる)。MTA スレッドから呼ぶこと
         static bool IsSupported();
 
+        // プロセスに 1 回だけ必要な初期化 (上の 2 つと共有 GPU デバイスの作成) を済ませる。WGC 非対応なら false。
+        // MTA スレッドから呼ぶこと。GPU デバイスを作れなければ例外を投げる
+        static bool WarmUp();
+
         ~CaptureSource();
         CaptureSource(const CaptureSource&) = delete;
         CaptureSource& operator=(const CaptureSource&) = delete;

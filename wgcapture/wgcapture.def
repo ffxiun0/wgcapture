@@ -3,6 +3,7 @@ LIBRARY wgcapture
 EXPORTS
     WGC_GetVersion
     WGC_IsSupported
+    WGC_WarmUp
     WGC_Session_CreateForWindow
     WGC_Session_Release
     WGC_Session_GetStatus

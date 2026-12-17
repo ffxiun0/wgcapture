@@ -263,6 +263,15 @@ namespace wgcapture
         return v == 1;
     }
 
+    bool CaptureSource::WarmUp()
+    {
+        KeepServiceWarm();
+        if (!IsSupported())
+            return false;
+        GpuDevice::Shared();
+        return true;
+    }
+
     CaptureSource::CaptureSource(HWND hwnd, bool hdr)
         : hwnd_(hwnd),
           hdr_(hdr),

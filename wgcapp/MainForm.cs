@@ -40,6 +40,8 @@ namespace wgcapp
                 bool supported = Wgc.IsSupported();
                 Text = string.Format("wgcapp - wgcapture API {0}.{1} ({2})",
                     version >> 16, version & 0xFFFF, Environment.Is64BitProcess ? "x64" : "x86");
+                if (supported)
+                    Wgc.WarmUpAsync(); // 最初のキャプチャが遅くならないよう、初期化を裏で済ませておく (完了は待たない)
                 statusLabel.Text = supported ? "対象ウィンドウを選択してください" : "この環境では Windows Graphics Capture を利用できません";
             }
             catch (Exception ex)

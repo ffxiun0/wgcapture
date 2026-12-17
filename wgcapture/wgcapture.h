@@ -21,11 +21,13 @@
  * WGC_Image は作成元の WGC_Session を解放した後も使用できる。
  *
  * スレッド: 同じ WGC_Session に対する Capture / GetStatus は複数のスレッドから同時に呼べる。同じ WGC_Image の取得系・CopyTo も同様。
+ * WGC_GetVersion / WGC_IsSupported / WGC_WarmUp は、どのスレッドからでも同時に呼べる。
  * Release は、そのハンドルに対する他の呼び出しがすべて終わってから呼ぶこと。
  * 非表示のウィンドウ: 環境によっては OS が拒否し、Create が WGC_STATUS_INVALID_WINDOW (HRESULT は E_INVALIDARG) になる。
  * 作成できた環境ではキャプチャもでき、DWM が保持している内容が返る。表示中に作成した後で非表示にした場合は、保持している最新フレームが返る。
  * 表示した直後 (DWM がまだ一度も合成していない) のウィンドウは、最初のフレームが空 (全画素 0) のことがある。
- * WGC_Session の作成は 2 回目以降は速い (D3D デバイスと、プライマリモニターの GraphicsCaptureItem 1 つをプロセス内で保持するため。初回は 100ms 前後)。
+ * WGC_Session の作成は 2 回目以降は速い (D3D デバイスと、プライマリモニターの GraphicsCaptureItem 1 つをプロセス内で保持するため。初回は 100ms 以上)。
+ * 初回の遅さは、アプリの起動直後などに WGC_WarmUp を別スレッドで呼んでおくと避けられる。
  * 保持する item にはセッションを作らないので、キャプチャは行われず枠も表示されない。
  */
 #pragma once
@@ -45,7 +47,7 @@ extern "C" {
 #endif
 
 /* API バージョン (上位 16bit: メジャー, 下位 16bit: マイナー) */
-#define WGC_API_VERSION 0x00000003u
+#define WGC_API_VERSION 0x00000004u
 
 /* ---- ステータスコード ---- */
 #define WGC_STATUS_OK                  0u  /* 成功 */
@@ -110,6 +112,12 @@ WGC_API DWORD WGC_CALL WGC_GetVersion(void);
 
 /* この環境で Windows Graphics Capture が利用可能なら TRUE を返す */
 WGC_API BOOL WGC_CALL WGC_IsSupported(void);
+
+/* 最初の WGC_Session_CreateForWindow で行う、プロセスに 1 回だけ必要な初期化 (D3D デバイスの作成など) を先に済ませる。
+   キャプチャは行わない。完了まで 100ms 以上かかることがあるので、UI スレッド以外から呼ぶとよい。2 回目以降はすぐ戻る。
+   呼ばなくても、失敗しても動作には影響しない (最初の作成時に初期化する)。実行中に他のスレッドから WGC_Session を作成してもよい。
+   WGC_STATUS_OK / WGC_STATUS_NOT_SUPPORTED / その他の失敗の理由を返す。DllMain からは呼ばないこと */
+WGC_API DWORD WGC_CALL WGC_WarmUp(void);
 
 /* ---- WGC_Session ---- */
 

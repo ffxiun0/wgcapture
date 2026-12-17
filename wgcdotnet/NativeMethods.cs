@@ -39,6 +39,9 @@ namespace wgcdotnet
         public static extern bool WGC_IsSupported();
 
         [DllImport(Dll, CallingConvention = CallingConvention.StdCall, ExactSpelling = true)]
+        public static extern uint WGC_WarmUp();
+
+        [DllImport(Dll, CallingConvention = CallingConvention.StdCall, ExactSpelling = true)]
         public static extern WgcSessionHandle WGC_Session_CreateForWindow(IntPtr hwnd, ref WGC_SessionOptions options);
 
         [DllImport(Dll, CallingConvention = CallingConvention.StdCall, ExactSpelling = true)]
