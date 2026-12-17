@@ -19,6 +19,7 @@ namespace wgcapp
 
         private void InitializeComponent()
         {
+            this.components = new System.ComponentModel.Container();
             this.toolPanel = new System.Windows.Forms.FlowLayoutPanel();
             this.targetLabel = new System.Windows.Forms.Label();
             this.windowCombo = new System.Windows.Forms.ComboBox();
@@ -30,6 +31,8 @@ namespace wgcapp
             this.borderCheck = new System.Windows.Forms.CheckBox();
             this.cursorCheck = new System.Windows.Forms.CheckBox();
             this.hdrCheck = new System.Windows.Forms.CheckBox();
+            this.idleTimeoutLabel = new System.Windows.Forms.Label();
+            this.idleTimeoutBox = new System.Windows.Forms.NumericUpDown();
             this.fitCheck = new System.Windows.Forms.CheckBox();
             this.captureButton = new System.Windows.Forms.Button();
             this.saveButton = new System.Windows.Forms.Button();
@@ -40,7 +43,10 @@ namespace wgcapp
             this.sizeLabel = new System.Windows.Forms.ToolStripStatusLabel();
             this.dataTimeLabel = new System.Windows.Forms.ToolStripStatusLabel();
             this.displayTimeLabel = new System.Windows.Forms.ToolStripStatusLabel();
+            this.sessionCountLabel = new System.Windows.Forms.ToolStripStatusLabel();
+            this.purgeTimer = new System.Windows.Forms.Timer(this.components);
             this.toolPanel.SuspendLayout();
+            ((System.ComponentModel.ISupportInitialize)(this.idleTimeoutBox)).BeginInit();
             this.previewPanel.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.previewBox)).BeginInit();
             this.statusStrip.SuspendLayout();
@@ -59,6 +65,8 @@ namespace wgcapp
             this.toolPanel.Controls.Add(this.borderCheck);
             this.toolPanel.Controls.Add(this.cursorCheck);
             this.toolPanel.Controls.Add(this.hdrCheck);
+            this.toolPanel.Controls.Add(this.idleTimeoutLabel);
+            this.toolPanel.Controls.Add(this.idleTimeoutBox);
             this.toolPanel.Controls.Add(this.fitCheck);
             this.toolPanel.Controls.Add(this.captureButton);
             this.toolPanel.Controls.Add(this.saveButton);
@@ -142,7 +150,7 @@ namespace wgcapp
             this.borderCheck.TabIndex = 7;
             this.borderCheck.Text = "枠を表示";
             this.borderCheck.UseVisualStyleBackColor = true;
-            this.borderCheck.CheckedChanged += new System.EventHandler(this.windowOption_CheckedChanged);
+            this.borderCheck.CheckedChanged += new System.EventHandler(this.sessionOption_Changed);
             //
             // cursorCheck
             //
@@ -152,24 +160,55 @@ namespace wgcapp
             this.cursorCheck.TabIndex = 8;
             this.cursorCheck.Text = "カーソルを含める";
             this.cursorCheck.UseVisualStyleBackColor = true;
-            this.cursorCheck.CheckedChanged += new System.EventHandler(this.windowOption_CheckedChanged);
+            this.cursorCheck.CheckedChanged += new System.EventHandler(this.sessionOption_Changed);
             //
             // hdrCheck
             //
             this.hdrCheck.Anchor = System.Windows.Forms.AnchorStyles.Left;
             this.hdrCheck.AutoSize = true;
             this.hdrCheck.Name = "hdrCheck";
-            this.hdrCheck.TabIndex = 8;
+            this.hdrCheck.TabIndex = 9;
             this.hdrCheck.Text = "HDR (FP16) で受け取る";
             this.hdrCheck.UseVisualStyleBackColor = true;
-            this.hdrCheck.CheckedChanged += new System.EventHandler(this.windowOption_CheckedChanged);
+            this.hdrCheck.CheckedChanged += new System.EventHandler(this.sessionOption_Changed);
+            //
+            // idleTimeoutLabel
+            //
+            this.idleTimeoutLabel.Anchor = System.Windows.Forms.AnchorStyles.Left;
+            this.idleTimeoutLabel.AutoSize = true;
+            this.idleTimeoutLabel.Name = "idleTimeoutLabel";
+            this.idleTimeoutLabel.TabIndex = 10;
+            this.idleTimeoutLabel.Text = "セッションのタイムアウト (秒):";
+            //
+            // idleTimeoutBox
+            //
+            this.idleTimeoutBox.Anchor = System.Windows.Forms.AnchorStyles.Left;
+            this.idleTimeoutBox.Maximum = new decimal(new int[] {
+            3600,
+            0,
+            0,
+            0});
+            this.idleTimeoutBox.Minimum = new decimal(new int[] {
+            1,
+            0,
+            0,
+            0});
+            this.idleTimeoutBox.Name = "idleTimeoutBox";
+            this.idleTimeoutBox.Size = new System.Drawing.Size(60, 19);
+            this.idleTimeoutBox.TabIndex = 11;
+            this.idleTimeoutBox.Value = new decimal(new int[] {
+            10,
+            0,
+            0,
+            0});
+            this.idleTimeoutBox.ValueChanged += new System.EventHandler(this.sessionOption_Changed);
             //
             // fitCheck
             //
             this.fitCheck.Anchor = System.Windows.Forms.AnchorStyles.Left;
             this.fitCheck.AutoSize = true;
             this.fitCheck.Name = "fitCheck";
-            this.fitCheck.TabIndex = 9;
+            this.fitCheck.TabIndex = 12;
             this.fitCheck.Text = "プレビューを領域に合わせる";
             this.fitCheck.UseVisualStyleBackColor = true;
             this.fitCheck.CheckedChanged += new System.EventHandler(this.fitCheck_CheckedChanged);
@@ -179,7 +218,7 @@ namespace wgcapp
             this.captureButton.AutoSize = true;
             this.captureButton.Name = "captureButton";
             this.captureButton.Size = new System.Drawing.Size(90, 26);
-            this.captureButton.TabIndex = 10;
+            this.captureButton.TabIndex = 13;
             this.captureButton.Text = "キャプチャ";
             this.captureButton.UseVisualStyleBackColor = true;
             this.captureButton.Click += new System.EventHandler(this.captureButton_Click);
@@ -190,7 +229,7 @@ namespace wgcapp
             this.saveButton.Enabled = false;
             this.saveButton.Name = "saveButton";
             this.saveButton.Size = new System.Drawing.Size(90, 26);
-            this.saveButton.TabIndex = 11;
+            this.saveButton.TabIndex = 14;
             this.saveButton.Text = "保存...";
             this.saveButton.UseVisualStyleBackColor = true;
             this.saveButton.Click += new System.EventHandler(this.saveButton_Click);
@@ -219,7 +258,8 @@ namespace wgcapp
             this.statusLabel,
             this.sizeLabel,
             this.dataTimeLabel,
-            this.displayTimeLabel});
+            this.displayTimeLabel,
+            this.sessionCountLabel});
             this.statusStrip.Name = "statusStrip";
             this.statusStrip.TabIndex = 2;
             //
@@ -244,6 +284,17 @@ namespace wgcapp
             this.displayTimeLabel.BorderSides = System.Windows.Forms.ToolStripStatusLabelBorderSides.Left;
             this.displayTimeLabel.Name = "displayTimeLabel";
             //
+            // sessionCountLabel
+            //
+            this.sessionCountLabel.BorderSides = System.Windows.Forms.ToolStripStatusLabelBorderSides.Left;
+            this.sessionCountLabel.Name = "sessionCountLabel";
+            //
+            // purgeTimer
+            //
+            this.purgeTimer.Enabled = true;
+            this.purgeTimer.Interval = 500;
+            this.purgeTimer.Tick += new System.EventHandler(this.purgeTimer_Tick);
+            //
             // MainForm
             //
             this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 12F);
@@ -257,6 +308,7 @@ namespace wgcapp
             this.Load += new System.EventHandler(this.MainForm_Load);
             this.toolPanel.ResumeLayout(false);
             this.toolPanel.PerformLayout();
+            ((System.ComponentModel.ISupportInitialize)(this.idleTimeoutBox)).EndInit();
             this.previewPanel.ResumeLayout(false);
             this.previewPanel.PerformLayout();
             ((System.ComponentModel.ISupportInitialize)(this.previewBox)).EndInit();
@@ -279,6 +331,8 @@ namespace wgcapp
         private System.Windows.Forms.CheckBox borderCheck;
         private System.Windows.Forms.CheckBox cursorCheck;
         private System.Windows.Forms.CheckBox hdrCheck;
+        private System.Windows.Forms.Label idleTimeoutLabel;
+        private System.Windows.Forms.NumericUpDown idleTimeoutBox;
         private System.Windows.Forms.CheckBox fitCheck;
         private System.Windows.Forms.Button captureButton;
         private System.Windows.Forms.Button saveButton;
@@ -289,5 +343,7 @@ namespace wgcapp
         private System.Windows.Forms.ToolStripStatusLabel sizeLabel;
         private System.Windows.Forms.ToolStripStatusLabel dataTimeLabel;
         private System.Windows.Forms.ToolStripStatusLabel displayTimeLabel;
+        private System.Windows.Forms.ToolStripStatusLabel sessionCountLabel;
+        private System.Windows.Forms.Timer purgeTimer;
     }
 }

@@ -12,8 +12,8 @@ namespace wgcapp
         // フレームを待つ最大時間 (最初のフレーム、または「新しいフレームを待つ」指定時)
         private const uint CaptureTimeoutMs = 1000;
 
-        // 選択中のウィンドウに対するキャプチャセッション。選択を変えるか終了するまで保持する
-        private WgcSession wgcSession;
+        // ウィンドウごとのキャプチャセッション。最後のキャプチャからタイムアウトの時間が過ぎると purgeTimer で解放する
+        private WgcSessionPool sessionPool;
         private WindowItem currentItem;
 
         // プレビューに表示中のビットマップ。サイズが同じなら使い回す
@@ -27,6 +27,7 @@ namespace wgcapp
         public MainForm()
         {
             InitializeComponent();
+            CreateSessionPool();
         }
 
         private void MainForm_Load(object sender, EventArgs e)
@@ -80,48 +81,49 @@ namespace wgcapp
         {
             var item = windowCombo.SelectedItem as WindowItem;
             if (item != null && (currentItem == null || item.Handle != currentItem.Handle))
-                OpenWindow(item);
+            {
+                currentItem = item;
+                statusLabel.Text = "選択: " + item.Title;
+            }
         }
 
-        private void windowOption_CheckedChanged(object sender, EventArgs e)
+        // ---- セッションプール ----
+
+        private void sessionOption_Changed(object sender, EventArgs e)
         {
-            // 枠・カーソル・HDR はセッション作成時のオプションなので作り直す
-            if (currentItem != null)
-                OpenWindow(currentItem);
+            // 枠・カーソル・HDR・タイムアウトはプール作成時のオプションなので作り直す (保持中のセッションはすべて終了する)
+            CreateSessionPool();
         }
 
-        private void OpenWindow(WindowItem item)
+        private void CreateSessionPool()
         {
-            CloseWindow();
-            currentItem = item;
-            var sw = Stopwatch.StartNew();
+            if (sessionPool != null)
+                sessionPool.Dispose();
             var flags = (borderCheck.Checked ? WgcSessionFlags.ShowBorder : WgcSessionFlags.None) |
                         (cursorCheck.Checked ? WgcSessionFlags.CaptureCursor : WgcSessionFlags.None) |
                         (hdrCheck.Checked ? WgcSessionFlags.Hdr : WgcSessionFlags.None);
-            try
-            {
-                wgcSession = new WgcSession(item.Handle, flags);
-                statusLabel.Text = string.Format("キャプチャ開始: {0} (準備 {1:F1} ms)", item.Title, sw.Elapsed.TotalMilliseconds);
-            }
-            catch (WgcException ex)
-            {
-                statusLabel.Text = "キャプチャ開始に失敗: " + StatusText.Describe(ex);
-            }
+            sessionPool = new WgcSessionPool(TimeSpan.FromSeconds((double)idleTimeoutBox.Value), flags);
+            UpdateSessionCount();
         }
 
-        private void CloseWindow()
+        private void purgeTimer_Tick(object sender, EventArgs e)
         {
-            if (wgcSession != null)
-            {
-                wgcSession.Dispose();
-                wgcSession = null;
-            }
-            currentItem = null;
+            sessionPool.Purge();
+            UpdateSessionCount();
+        }
+
+        private void UpdateSessionCount()
+        {
+            sessionCountLabel.Text = string.Format("セッション数 {0}", sessionPool.Count);
         }
 
         private void ReleaseCaptureResources()
         {
-            CloseWindow();
+            if (sessionPool != null)
+            {
+                sessionPool.Dispose();
+                sessionPool = null;
+            }
             if (bitmap != null)
             {
                 previewBox.Image = null;
@@ -147,14 +149,12 @@ namespace wgcapp
                 statusLabel.Text = "対象ウィンドウを選択してください";
                 return;
             }
-            if (wgcSession == null)
-            {
-                // 選択時に開始できなかったので、もう一度試す
-                OpenWindow(currentItem);
-                if (wgcSession == null)
-                    return;
-            }
+            CaptureWindow(currentItem);
+            UpdateSessionCount();
+        }
 
+        private void CaptureWindow(WindowItem item)
+        {
             WgcRegion region = regionCombo.SelectedIndex == 1 ? WgcRegion.Client : WgcRegion.Window;
             WgcFormat format = Formats[Math.Max(formatCombo.SelectedIndex, 0)];
             bool waitNew = waitNewFrameCheck.Checked;
@@ -163,7 +163,8 @@ namespace wgcapp
             PixelFormat pixelFormat = format == WgcFormat.Bgr24 ? PixelFormat.Format24bppRgb : PixelFormat.Format32bppArgb;
 
             // 計測区間
-            //   データ取得: ボタン処理開始 → Capture → CopyTo 完了 (アプリのメモリにバイト列が届くまで)
+            //   データ取得: ボタン処理開始 → Capture → CopyTo 完了 (アプリのメモリにバイト列が届くまで)。
+            //               プールに有効なセッションがなければ、その作成時間も Capture に含まれる
             //   表示完了  : ボタン処理開始 → (表示用変換) → プレビューの再描画完了
             var sw = Stopwatch.StartNew();
             double captureMs, dataMs, convertMs = 0;
@@ -172,7 +173,7 @@ namespace wgcapp
             WgcImage image;
             try
             {
-                image = wgcSession.Capture(region, format, waitNew, CaptureTimeoutMs);
+                image = sessionPool.Capture(item.Handle, region, format, waitNew, CaptureTimeoutMs);
                 captureMs = sw.Elapsed.TotalMilliseconds;
             }
             catch (WgcException ex)
@@ -271,7 +272,7 @@ namespace wgcapp
             displayTimeLabel.Text = direct
                 ? string.Format("表示完了 {0:F2} ms", displayMs)
                 : string.Format("表示完了 {0:F2} ms (表示用変換 {1:F2})", displayMs, convertMs);
-            statusLabel.Text = string.Format("キャプチャ成功 ({0}): {1}{2}", formatCombo.Text, currentItem != null ? currentItem.Title : "", pixelInfo);
+            statusLabel.Text = string.Format("キャプチャ成功 ({0}): {1}{2}", formatCombo.Text, item.Title, pixelInfo);
             saveButton.Enabled = true;
         }
 
