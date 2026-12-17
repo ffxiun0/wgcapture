@@ -23,7 +23,7 @@ namespace wgcapp
         public override string ToString() => string.Format("{0}  [{1}]", Title, ProcessName);
     }
 
-    /// <summary>キャプチャ対象になりうるトップレベルウィンドウの一覧を取得する</summary>
+    /// <summary>キャプチャ対象になりうるトップレベルウィンドウの一覧をタイトル順で取得する</summary>
     internal static class WindowList
     {
         public static List<WindowItem> Enumerate(IntPtr exclude)
@@ -46,7 +46,19 @@ namespace wgcapp
                 result.Add(new WindowItem(hwnd, title, name));
                 return true;
             }, IntPtr.Zero);
+            result.Sort(Compare);
             return result;
+        }
+
+        // タイトル、プロセス名の順に比較する。どちらも同じなら、開くたびに順序が変わらないようハンドルで決める
+        private static int Compare(WindowItem x, WindowItem y)
+        {
+            int c = StringComparer.CurrentCultureIgnoreCase.Compare(x.Title, y.Title);
+            if (c == 0)
+                c = StringComparer.CurrentCultureIgnoreCase.Compare(x.ProcessName, y.ProcessName);
+            if (c == 0)
+                c = x.Handle.ToInt64().CompareTo(y.Handle.ToInt64());
+            return c;
         }
 
         // 表示中で、ツールウィンドウでなく、DWM によって隠されて (クローク) いないもの
