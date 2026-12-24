@@ -105,34 +105,82 @@ namespace wgcapture
             return v;
         }
 
-        // RGBA16F → 8bit。R / G / B は出力の 1 ピクセル内での位置。DstBpp が 4 なら 4 バイト目にアルファを入れる
+        void Store32(uint8_t* p, uint32_t v)
+        {
+            std::memcpy(p, &v, 4);
+        }
+
+        // RGBA16F → 8bit を 1 ピクセル変換する。R / G / B は出力の 1 ピクセル内での位置。DstBpp が 4 なら 4 バイト目にアルファを入れる
+        template <UINT DstBpp, UINT R, UINT G, UINT B>
+        void ConvertHalfPixel(const uint8_t* s, uint8_t* d, const HalfTable& table)
+        {
+            const uint16_t a = Load16(s + 6);
+            if (a >= kHalfOne && a <= kHalfInfinity) // 不透明
+            {
+                d[R] = table.color[Load16(s + 0)];
+                d[G] = table.color[Load16(s + 2)];
+                d[B] = table.color[Load16(s + 4)];
+            }
+            else if (a > 0 && a < kHalfOne)
+            {
+                const float alpha = HalfToFloat(a);
+                const float inverse = 1.0f / (table.scale * alpha);
+                d[R] = table.Translucent(Load16(s + 0), alpha, inverse);
+                d[G] = table.Translucent(Load16(s + 2), alpha, inverse);
+                d[B] = table.Translucent(Load16(s + 4), alpha, inverse);
+            }
+            else // 透明 (負の値や NaN も)
+            {
+                d[R] = d[G] = d[B] = 0;
+            }
+            if constexpr (DstBpp == 4)
+                d[3] = table.alpha[a];
+        }
+
+        // RGBA16F → 8bit。ほとんどの画素は不透明なので、kBlock 画素ごとにまとめて調べ、
+        // すべて不透明 (アルファがちょうど 1.0) なら画素ごとの分岐をせずに変換する
         template <UINT DstBpp, UINT R, UINT G, UINT B>
         void ConvertHalfRows(const PixelSource& src, uint8_t* dst, size_t dstStride, const HalfTable& table)
         {
+            constexpr UINT kBlock = 8;
             const uint8_t* c = table.color.data();
-            ConvertRows<8, DstBpp>(src, dst, dstStride, [c, &table](const uint8_t* s, uint8_t* d) {
-                const uint16_t a = Load16(s + 6);
-                if (a >= kHalfOne && a <= kHalfInfinity) // 不透明 (ほとんどの画素)
+            const auto color = [c](const uint8_t* s) {
+                return static_cast<uint32_t>(c[Load16(s + 0)]) << (R * 8) |
+                       static_cast<uint32_t>(c[Load16(s + 2)]) << (G * 8) |
+                       static_cast<uint32_t>(c[Load16(s + 4)]) << (B * 8);
+            };
+            for (UINT y = 0; y < src.height; ++y)
+            {
+                const uint8_t* s = src.data + static_cast<size_t>(y) * src.pitch;
+                uint8_t* d = dst + static_cast<size_t>(y) * dstStride;
+                UINT x = 0;
+                for (; src.width - x >= kBlock; x += kBlock, s += kBlock * 8, d += kBlock * DstBpp)
                 {
-                    d[R] = c[Load16(s + 0)];
-                    d[G] = c[Load16(s + 2)];
-                    d[B] = c[Load16(s + 4)];
+                    uint32_t notOpaque = 0;
+                    for (UINT i = 0; i < kBlock; ++i)
+                        notOpaque |= Load16(s + i * 8 + 6) ^ kHalfOne;
+                    if (notOpaque)
+                    {
+                        for (UINT i = 0; i < kBlock; ++i)
+                            ConvertHalfPixel<DstBpp, R, G, B>(s + i * 8, d + i * DstBpp, table);
+                    }
+                    else if constexpr (DstBpp == 4)
+                    {
+                        for (UINT i = 0; i < kBlock; ++i)
+                            Store32(d + i * 4, color(s + i * 8) | 0xFF000000u);
+                    }
+                    else
+                    {
+                        // 4 バイトずつ書き、余分な 1 バイトは次の画素で上書きする。最後の画素だけは、ブロックの外に書かないよう 3 バイトにする
+                        for (UINT i = 0; i < kBlock - 1; ++i)
+                            Store32(d + i * 3, color(s + i * 8));
+                        const uint32_t last = color(s + (kBlock - 1) * 8);
+                        std::memcpy(d + (kBlock - 1) * 3, &last, 3);
+                    }
                 }
-                else if (a > 0 && a < kHalfOne)
-                {
-                    const float alpha = HalfToFloat(a);
-                    const float inverse = 1.0f / (table.scale * alpha);
-                    d[R] = table.Translucent(Load16(s + 0), alpha, inverse);
-                    d[G] = table.Translucent(Load16(s + 2), alpha, inverse);
-                    d[B] = table.Translucent(Load16(s + 4), alpha, inverse);
-                }
-                else // 透明 (負の値や NaN も)
-                {
-                    d[R] = d[G] = d[B] = 0;
-                }
-                if constexpr (DstBpp == 4)
-                    d[3] = table.alpha[a];
-            });
+                for (; x < src.width; ++x, s += 8, d += DstBpp)
+                    ConvertHalfPixel<DstBpp, R, G, B>(s, d, table);
+            }
         }
     }
 
