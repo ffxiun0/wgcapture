@@ -1007,6 +1007,112 @@ namespace wgcapture_tests
             AssertClientExact(tw, w.p, kBlue);
         }
 
+        // WGC_CAPTURE_WAIT_NEW_FRAME で待っているスレッドがある状態で change を行い、待っていた Capture の画像を返す
+        template <class Change>
+        static Image CaptureWhileChanging(WGC_Session* w, DWORD region, Change change)
+        {
+            Sleep(200); // 前の描画が落ち着くのを待つ
+            WGC_Image* result = nullptr;
+            std::chrono::steady_clock::time_point returned;
+            std::thread waiter([&] {
+                auto opt = Options(region, WGC_CAPTURE_WAIT_NEW_FRAME, 3000);
+                result = WGC_Session_Capture(w, &opt);
+                returned = std::chrono::steady_clock::now();
+            });
+            Sleep(100);
+            const auto start = std::chrono::steady_clock::now();
+            change();
+            const auto end = std::chrono::steady_clock::now();
+            waiter.join();
+            auto us = [&](auto t) { return std::to_wstring(std::chrono::duration_cast<std::chrono::microseconds>(t - start).count()); };
+            Logger::WriteMessage((L"waited capture: width " + std::to_wstring(WGC_Image_GetWidth(result)) + L" returned " + us(returned) + L" us, change end " + us(end) + L" us").c_str());
+            return Image(result);
+        }
+
+        // 新しいフレームを待っている間に大きさが変わったら、変わった後のクライアント領域で切り出す
+        TEST_METHOD(ResizeWhileWaitingNewFrame_UsesNewClientArea)
+        {
+            TestWindow tw(400, 300, kGreen);
+            Window w(WGC_Session_CreateForWindow(tw.Handle(), nullptr));
+            AssertClientExact(tw, w.p, kGreen);
+            for (SIZE size : {SIZE{640, 420}, SIZE{300, 200}})
+            {
+                Image img = CaptureWhileChanging(w.p, WGC_REGION_CLIENT, [&] { tw.ResizeClient(size.cx, size.cy); });
+                AssertStatus(WGC_STATUS_OK, WGC_Image_GetStatus(img.p));
+                Assert::AreEqual(static_cast<unsigned long>(size.cx), static_cast<unsigned long>(WGC_Image_GetWidth(img.p)));
+                Assert::AreEqual(static_cast<unsigned long>(size.cy), static_cast<unsigned long>(WGC_Image_GetHeight(img.p)));
+            }
+        }
+
+        // 大きさを変えた直後は、変える前に作られたフレームが遅れて届くことがある。それを使わず、変わった後のフレームを返す
+        TEST_METHOD(ResizeThenWaitNewFrame_IgnoresStaleFrame)
+        {
+            TestWindow tw(400, 300, kGreen);
+            Window w(WGC_Session_CreateForWindow(tw.Handle(), nullptr));
+            AssertClientExact(tw, w.p, kGreen);
+
+            std::atomic<bool> stop{false}; // 描画し続けて、常にフレームが届く途中の状態にする
+            std::thread painter([&] {
+                for (int i = 0; !stop; ++i)
+                {
+                    tw.SetColor(i % 2 ? kGreen : kRed);
+                    Sleep(8);
+                }
+            });
+            int stale = 0;
+            for (int i = 0; i < 14; ++i)
+            {
+                const SIZE size = i % 2 ? SIZE{400, 300} : SIZE{640, 420};
+                Sleep(60 + i); // リフレッシュの周期に対する位置を変える
+                tw.ResizeClient(size.cx, size.cy);
+                auto opt = Options(WGC_REGION_CLIENT, WGC_CAPTURE_WAIT_NEW_FRAME, 3000);
+                Image img(WGC_Session_Capture(w.p, &opt));
+                if (WGC_Image_GetStatus(img.p) != WGC_STATUS_OK || WGC_Image_GetWidth(img.p) != static_cast<DWORD>(size.cx) ||
+                    WGC_Image_GetHeight(img.p) != static_cast<DWORD>(size.cy))
+                    ++stale;
+            }
+            stop = true;
+            painter.join();
+            Assert::AreEqual(0, stale);
+        }
+
+        // 待っている間に最大化・復元されたら、ずれたフレームを返さずにセッションを作り直す。
+        // 大きさが変わった直後のフレームは、アプリが描画する前の空 (アルファ 0) の内容のことがあるので、描画済みのときだけ端まで確認する
+        TEST_METHOD(MaximizeWhileWaitingNewFrame_IsNotShifted)
+        {
+            TestWindow tw(400, 300, kRed);
+            Window w(WGC_Session_CreateForWindow(tw.Handle(), nullptr));
+            AssertClientExact(tw, w.p, kRed);
+            for (bool maximize : {true, false, true, false})
+            {
+                Image img = CaptureWhileChanging(w.p, WGC_REGION_CLIENT, [&] { maximize ? tw.Maximize() : tw.Restore(); });
+                AssertStatus(WGC_STATUS_OK, WGC_Image_GetStatus(img.p));
+                const SIZE cs = tw.PhysicalClientSize();
+                Assert::AreEqual(static_cast<unsigned long>(cs.cx), static_cast<unsigned long>(WGC_Image_GetWidth(img.p)));
+                Assert::AreEqual(static_cast<unsigned long>(cs.cy), static_cast<unsigned long>(WGC_Image_GetHeight(img.p)));
+                if (Bgra(img.p, cs.cx / 2, cs.cy / 2)[3] == 0)
+                    Logger::WriteMessage(L"resized while waiting: not painted yet");
+                else
+                    AssertEdgesFilled(img.p, kRed);
+            }
+        }
+
+        // 待っている間に最小化されたら MINIMIZED を返す (フレームが届かなければ TIMEOUT)
+        TEST_METHOD(MinimizeWhileWaitingNewFrame_DoesNotSucceed)
+        {
+            TestWindow tw(400, 300, kBlue);
+            Window w(WGC_Session_CreateForWindow(tw.Handle(), nullptr));
+            AssertClientExact(tw, w.p, kBlue);
+            Image img = CaptureWhileChanging(w.p, WGC_REGION_CLIENT, [&] { ShowWindow(tw.Handle(), SW_MINIMIZE); });
+            const DWORD status = WGC_Image_GetStatus(img.p);
+            Logger::WriteMessage((L"minimized while waiting: status " + std::to_wstring(status)).c_str());
+            Assert::IsTrue(status == WGC_STATUS_MINIMIZED || status == WGC_STATUS_TIMEOUT);
+            AssertStatus(WGC_STATUS_OK, WGC_Session_GetStatus(w.p));
+            tw.Restore();
+            Sleep(300); // 復元のアニメーション中は、下端が欠けた一時的なフレームが届くことがある
+            AssertClientExact(tw, w.p, kBlue);
+        }
+
         // ウィンドウ全体も、最大化後に下端まで内容が入る (ずれていると下端が欠けて空になる)
         TEST_METHOD(MaximizeAfterStart_WindowRegionReachesBottom)
         {

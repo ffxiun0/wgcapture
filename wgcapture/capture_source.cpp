@@ -18,6 +18,8 @@ namespace wgcapture
         constexpr auto kStageAfterCapture = std::chrono::milliseconds(1000);
         // セッションを作り直した後、最初のフレームを待つ最短時間
         constexpr auto kRestartFrameWait = std::chrono::milliseconds(1000);
+        // 届いたフレームの大きさが今のウィンドウと違うときに、次のフレームを待つ時間 (60Hz で 3 フレーム分)
+        constexpr auto kResizeFrameWait = std::chrono::milliseconds(50);
 
         bool SameBox(const D3D11_BOX& a, const D3D11_BOX& b)
         {
@@ -178,9 +180,9 @@ namespace wgcapture
             t->Run();
         }
 
-        // クライアント領域の、キャプチャフレーム (= DWM 拡張フレーム境界) 内での位置と大きさ (物理ピクセル)。
+        // クライアント領域の、キャプチャフレーム (= DWM 拡張フレーム境界) 内での位置と大きさ、フレーム全体の大きさ (物理ピクセル)。
         // 呼び出し元プロセスが DPI 非対応でも物理座標を得るため、スレッド DPI コンテキストを一時的に PMv2 にする
-        HRESULT GetClientArea(HWND hwnd, POINT& offset, SIZE& size)
+        HRESULT GetClientArea(HWND hwnd, POINT& offset, SIZE& size, SIZE& frameSize)
         {
             DPI_AWARENESS_CONTEXT old = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             RECT frame{};
@@ -202,6 +204,7 @@ namespace wgcapture
             if (FAILED(hr))
                 return hr;
             offset = {client.left - frame.left, client.top - frame.top};
+            frameSize = {frame.right - frame.left, frame.bottom - frame.top};
             return S_OK;
         }
 
@@ -412,13 +415,11 @@ namespace wgcapture
         // 片側に枠やタイトルバーが入り、反対側が欠ける。枠の幅が開始時と変わっていたらセッションを作り直す。
         // フレームがプールに収まらず切り詰められたとき (poolTooSmall_) も作り直す。静止したウィンドウでも、新しいセッションなら最初のフレームが届く
         hr = S_OK;
-        POINT border{};
-        const bool hasBorder = GetInvisibleBorder(hwnd_, border);
         auto needsRestart = [&] {
             std::lock_guard lock(device_->Mutex());
             if (stopped_ || closed_ || restartFailed_)
                 return false;
-            return restartPending_ || poolTooSmall_ || (hasBorder && hasStartBorder_ && !SamePoint(border, startBorder_));
+            return restartPending_ || poolTooSmall_ || FrameMoved();
         };
         if (!needsRestart())
             return WGC_STATUS_OK;
@@ -482,6 +483,12 @@ namespace wgcapture
         }
         frameCv_.notify_all();
         return status;
+    }
+
+    bool CaptureSource::FrameMoved() const
+    {
+        POINT border{};
+        return hasStartBorder_ && GetInvisibleBorder(hwnd_, border) && !SamePoint(border, startBorder_);
     }
 
     CaptureSource::~CaptureSource()
@@ -676,12 +683,17 @@ namespace wgcapture
             return;
         }
 
+        const auto requestedDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(request.timeoutMs);
+        std::unique_lock lock(device_->Mutex());
+        // これより後のフレームを使う。途中でセッションを作り直しても (他のスレッドが作り直した場合も) 基準は呼び出し時点のまま変えない
+        uint64_t requestedBase = request.waitNewFrame ? frameCount_ : 0;
+        auto waitDeadline = requestedDeadline;
+        bool resizeRetried = false;
         POINT clientOffset{};
         SIZE clientSize{};
-        const auto requestedDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(request.timeoutMs);
-        std::unique_lock lock(device_->Mutex(), std::defer_lock);
         for (;;)
         {
+            lock.unlock();
             HRESULT restartHr = S_OK;
             if (const DWORD status = RestartIfNeeded(restartHr); status != WGC_STATUS_OK)
             {
@@ -689,21 +701,11 @@ namespace wgcapture
                 return;
             }
 
-            if (request.region == WGC_REGION_CLIENT)
-            {
-                HRESULT hr = GetClientArea(hwnd_, clientOffset, clientSize);
-                if (FAILED(hr))
-                {
-                    image.SetError(WGC_STATUS_ERROR, hr);
-                    return;
-                }
-            }
-
             lock.lock();
             // セッションを作り直した後は、新しいセッションのフレームだけを使う。
             // 最初のフレームは静止したウィンドウでも届くので、短いタイムアウトが指定されていても作り直しから一定時間は待つ
-            const uint64_t base = std::max(request.waitNewFrame ? frameCount_ : 0, restartFrame_);
-            auto deadline = requestedDeadline;
+            const uint64_t base = std::max(requestedBase, restartFrame_);
+            auto deadline = waitDeadline;
             if (frameCount_ <= restartFrame_)
                 deadline = std::max(deadline, restartDeadline_); // 作り直していなければ restartDeadline_ は過去の時刻
             const bool arrived = frameCv_.wait_until(lock, deadline, [&] {
@@ -724,17 +726,51 @@ namespace wgcapture
                 image.SetError(RestartFailedStatus(), lastHResult_);
                 return;
             }
-            if (poolTooSmall_)
-            {
-                // 待っている間にウィンドウがプールより大きくなった。作り直して、位置と大きさの取得からやり直す
-                lock.unlock();
-                continue;
-            }
-            if (!arrived)
+            if (!arrived && !(resizeRetried && frameCount_ > restartFrame_)) // 大きさが違うだけなら、保持しているフレームを使う
             {
                 image.SetError(frameCount_ <= restartFrame_ ? WGC_STATUS_NO_FRAME : WGC_STATUS_TIMEOUT, HRESULT_FROM_WIN32(ERROR_TIMEOUT));
                 return;
             }
+            if (IsIconic(hwnd_)) // 待っている間に最小化された
+            {
+                image.SetError(WGC_STATUS_MINIMIZED, S_OK);
+                return;
+            }
+            if (poolTooSmall_ || FrameMoved())
+            {
+                // 待っている間にウィンドウがプールより大きくなった、または最大化・復元された。作り直してもう一度待つ。
+                // 変化が続いていつまでも終わらないことがないよう、全体の時間にも上限を設ける
+                if (std::chrono::steady_clock::now() >= requestedDeadline + kRestartFrameWait)
+                {
+                    image.SetError(WGC_STATUS_NO_FRAME, HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+                    return;
+                }
+                continue;
+            }
+            if (request.region != WGC_REGION_CLIENT)
+                break;
+
+            // 待っている間に大きさが変わることがあるので、クライアント領域はフレームが届いてから調べる
+            SIZE frameSize{};
+            if (HRESULT hr = GetClientArea(hwnd_, clientOffset, clientSize, frameSize); FAILED(hr))
+            {
+                image.SetError(IsWindow(hwnd_) ? WGC_STATUS_ERROR : WGC_STATUS_WINDOW_CLOSED, hr);
+                return;
+            }
+            const LONG dx = static_cast<LONG>(latestWidth_) - frameSize.cx;
+            const LONG dy = static_cast<LONG>(latestHeight_) - frameSize.cy;
+            if (request.waitNewFrame && !resizeRetried && (dx != 0 || dy != 0))
+            {
+                // 大きさが変わる前に作られたフレームが、変わった後に届いた。変わった後のフレームも続けて届くので、もう 1 つだけ待つ
+                resizeRetried = true;
+                requestedBase = frameCount_;
+                waitDeadline = std::min(requestedDeadline, std::chrono::steady_clock::now() + kResizeFrameWait);
+                continue;
+            }
+            // リサイズが続いていると、それでも大きさが違うことがある。クライアント領域の四辺から枠の外側までの幅はリサイズしても
+            // 変わらないので、大きさの差だけ補正して、フレームが作られた時点のクライアント領域にする (静止していれば差は 0)
+            clientSize.cx += dx;
+            clientSize.cy += dy;
             break;
         }
 

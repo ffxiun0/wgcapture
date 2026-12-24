@@ -67,6 +67,8 @@ namespace wgcapture
         // 見えない枠の幅がセッション開始時と変わっていたら (開始後の最大化・復元など)、またはフレームがプールに収まらなくなったら、
         // セッションを作り直す。作り直しに失敗したらその理由を返し、hr に詳細を入れる。作り直しが不要だったときや成功したときは WGC_STATUS_OK
         DWORD RestartIfNeeded(HRESULT& hr);
+        // 見えない枠の幅がセッション開始時と変わっているか (変わっているとフレームの内容がずれる)。device_->Mutex() 保持中に呼ぶ
+        bool FrameMoved() const;
         void OnFrameArrived(const winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool& pool, uint64_t generation);
         void OnItemClosed();
         void MarkDeviceLost(HRESULT hr);
