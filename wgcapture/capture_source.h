@@ -64,11 +64,14 @@ namespace wgcapture
 
         // item / pool / session を作って開始する。MTA スレッドから呼ぶこと (Create 中、または closeMutex_ 保持中)
         bool Start(DWORD& status, HRESULT& hr);
-        // 見えない枠の幅がセッション開始時と変わっていたら (開始後の最大化・復元など) セッションを作り直す。作り直したら true
-        bool RestartIfFrameMoved();
+        // 見えない枠の幅がセッション開始時と変わっていたら (開始後の最大化・復元など) セッションを作り直す。
+        // 作り直しに失敗したらその理由を返し、hr に詳細を入れる。作り直しが不要だったときや成功したときは WGC_STATUS_OK
+        DWORD RestartIfFrameMoved(HRESULT& hr);
         void OnFrameArrived(const winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool& pool, uint64_t generation);
         void OnItemClosed();
         void MarkDeviceLost(HRESULT hr);
+        // GPU デバイスが失われていれば記録して true を返す。device_->Mutex() 保持中に呼ぶ
+        bool CheckDeviceLost();
         // 作り直しに失敗した理由 (OK にはならない)。restartFailed_ のとき、device_->Mutex() 保持中に呼ぶ
         DWORD RestartFailedStatus() const;
         // latest_ の box の範囲を ready_ へコピーする (GPU に発行するだけで完了は待たない)。device_->Mutex() 保持中に呼ぶ
@@ -100,7 +103,9 @@ namespace wgcapture
         uint64_t restartFrame_ = 0;  // 作り直した時点の frameCount_ (これ以下のフレームは古いセッションのもの)
         POINT startBorder_{};        // セッション開始時の見えない枠の幅
         bool hasStartBorder_ = false;
-        bool restartFailed_ = false; // 作り直しに失敗した (以後の Capture はエラー)
+        std::chrono::steady_clock::time_point restartDeadline_{}; // 作り直した後、最初のフレームを少なくともこの時刻まで待つ
+        bool restartPending_ = false; // 古いセッションは終了したが、まだ作り直せていない (次の Capture でまた試す)
+        bool restartFailed_ = false;  // 作り直しに失敗し、もう試さない (以後の Capture はエラー)
         // 先読み: 直前の Capture と同じ範囲を、フレーム到着時と Capture 直後にステージングへコピーしておく。
         // 次の Capture は GPU コピーの完了を待たずに Map できる (低性能 GPU では 4K のコピーに 13〜18ms かかる)
         winrt::com_ptr<ID3D11Texture2D> ready_;

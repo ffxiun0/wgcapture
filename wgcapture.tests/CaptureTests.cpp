@@ -383,6 +383,35 @@ namespace wgcapture_tests
             AssertStatus(WGC_STATUS_INVALID_ARGUMENT, WGC_Image_CopyTo(img.p, nullptr, rowBytes, static_cast<DWORD>(packed.size())));
         }
 
+        // 行間隔が DLL 内のデータの行間隔と同じになる場合も、行末の余白には書き込まない (大きな画像の一部へコピーする使い方で隣の画素を壊さない)。
+        // DLL 内の行間隔は GPU ドライバーによるので、ありそうな境界 (16〜1024 バイト) をすべて試す
+        TEST_METHOD(CopyTo_DoesNotWritePadding_ForAlignedStrides)
+        {
+            TestWindow tw(301, 200, kGreen);
+            Window w(WGC_Session_CreateForWindow(tw.Handle(), nullptr));
+            Image img = CaptureUntilCenter(w.p, WGC_REGION_CLIENT, kGreen);
+            AssertStatus(WGC_STATUS_OK, WGC_Image_GetStatus(img.p));
+            const DWORD height = WGC_Image_GetHeight(img.p);
+            const DWORD rowBytes = WGC_Image_GetWidth(img.p) * 4;
+            const std::vector<uint8_t> packed = CopyPixels(img.p, 4);
+            Assert::IsFalse(packed.empty());
+
+            for (DWORD align = 16; align <= 1024; align *= 2)
+            {
+                const DWORD stride = (rowBytes + align - 1) / align * align;
+                std::vector<uint8_t> buf(static_cast<size_t>(stride) * height, 0xCD);
+                AssertStatus(WGC_STATUS_OK, WGC_Image_CopyTo(img.p, buf.data(), stride, static_cast<DWORD>(buf.size())));
+                size_t written = 0;
+                for (DWORD y = 0; y < height; ++y)
+                {
+                    const uint8_t* row = buf.data() + static_cast<size_t>(y) * stride;
+                    Assert::AreEqual(0, std::memcmp(packed.data() + static_cast<size_t>(y) * rowBytes, row, rowBytes));
+                    written += std::count_if(row + rowBytes, row + stride, [](uint8_t v) { return v != 0xCD; });
+                }
+                Assert::AreEqual(size_t{0}, written, (L"stride " + std::to_wstring(stride)).c_str());
+            }
+        }
+
         TEST_METHOD(CopyTo_FailedImage_ReturnsImageStatus)
         {
             Image img(WGC_Session_Capture(nullptr, nullptr));
@@ -928,6 +957,15 @@ namespace wgcapture_tests
             AssertFilled(img.p, kBlue, static_cast<UINT>(MulDiv(3, dpi, 96)) + 1);
         }
 
+        // 右から左のレイアウト (クライアント座標の原点が右端) でも、クライアント領域が正しく切り出される
+        TEST_METHOD(RtlLayoutTarget_ClientRegionIsExact)
+        {
+            TestWindow tw(400, 300, kBlue, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, WS_EX_LAYOUTRTL);
+            Window w(WGC_Session_CreateForWindow(tw.Handle(), nullptr));
+            AssertStatus(WGC_STATUS_OK, WGC_Session_GetStatus(w.p));
+            AssertClientExact(tw, w.p, kBlue);
+        }
+
         TEST_METHOD(ChildWindow_ReturnsInvalidWindow)
         {
             TestWindow tw(320, 240, kRed);
@@ -970,6 +1008,37 @@ namespace wgcapture_tests
             Image img2(WGC_Session_Capture(w2.p, &opt));
             AssertStatus(WGC_STATUS_OK, WGC_Image_GetStatus(img2.p));
             AssertFilled(img2.p, kRed, 12);
+        }
+
+        // 最大化してから非表示にすると、セッションの作り直しを OS が拒否する環境がある (HiddenWindow_CanBeCaptured と同じ理由)。
+        // その場合もウィンドウが閉じられた扱いにはせず、再び表示すれば同じセッションでキャプチャできる
+        TEST_METHOD(HiddenAfterMaximize_RecoversWhenShown)
+        {
+            for (int showCommand : {SW_SHOW, SW_SHOWNORMAL}) // 最大化のまま表示、開始時と同じ大きさに戻して表示
+            {
+                TestWindow tw(400, 300, kGreen);
+                Window w(WGC_Session_CreateForWindow(tw.Handle(), nullptr));
+                AssertClientExact(tw, w.p, kGreen);
+
+                tw.Maximize();
+                ShowWindow(tw.Handle(), SW_HIDE);
+                Sleep(200); // 非表示にした直後は、OS がまだ作り直しを受け付けることがある
+                auto opt = Options(WGC_REGION_CLIENT, 0, 100);
+                for (int i = 0; i < 2; ++i)
+                {
+                    Image hidden(WGC_Session_Capture(w.p, &opt));
+                    const DWORD status = WGC_Image_GetStatus(hidden.p);
+                    Logger::WriteMessage((L"hidden: status " + std::to_wstring(status)).c_str());
+                    Assert::IsTrue(status == WGC_STATUS_OK || status == WGC_STATUS_INVALID_WINDOW || status == WGC_STATUS_NO_FRAME);
+                    AssertStatus(WGC_STATUS_OK, WGC_Session_GetStatus(w.p));
+                }
+
+                ShowWindow(tw.Handle(), showCommand);
+                DwmFlush();
+                DwmFlush();
+                AssertClientExact(tw, w.p, kGreen);
+                AssertStatus(WGC_STATUS_OK, WGC_Session_GetStatus(w.p));
+            }
         }
 
         TEST_METHOD(ZeroHeightClient_ReturnsEmptyRegion)
@@ -1164,6 +1233,27 @@ namespace wgcapture_tests
                 Logger::WriteMessage(msg);
                 Assert::IsTrue(ms >= timeout - 5 && ms < timeout + 250, msg);
             }
+        }
+
+        // 最初のフレームが届く前でも timeoutMs を超えて待たない。最初のフレームは作成から数 ms 以上かかるので、
+        // 作成直後に 1ms だけ待てば、ほとんどの場合は間に合わず NO_FRAME になる (たまたま間に合うこともあるので繰り返す)
+        TEST_METHOD(Timeout_IsRespectedBeforeFirstFrame)
+        {
+            TestWindow tw(320, 240, kRed);
+            auto opt = Options(WGC_REGION_CLIENT, 0, 1);
+            int noFrame = 0;
+            for (int i = 0; i < 20; ++i)
+            {
+                Window w(WGC_Session_CreateForWindow(tw.Handle(), nullptr));
+                AssertStatus(WGC_STATUS_OK, WGC_Session_GetStatus(w.p));
+                Image img(WGC_Session_Capture(w.p, &opt));
+                const DWORD status = WGC_Image_GetStatus(img.p);
+                Assert::IsTrue(status == WGC_STATUS_OK || status == WGC_STATUS_NO_FRAME);
+                if (status == WGC_STATUS_NO_FRAME)
+                    ++noFrame;
+            }
+            Logger::WriteMessage((L"NO_FRAME " + std::to_wstring(noFrame) + L" / 20").c_str());
+            Assert::IsTrue(noFrame > 0);
         }
 
         TEST_METHOD(CreateRelease_Repeated)

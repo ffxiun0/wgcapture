@@ -25,6 +25,7 @@
  * Release は、そのハンドルに対する他の呼び出しがすべて終わってから呼ぶこと。
  * 非表示のウィンドウ: 環境によっては OS が拒否し、Create が WGC_STATUS_INVALID_WINDOW (HRESULT は E_INVALIDARG) になる。
  * 作成できた環境ではキャプチャもでき、DWM が保持している内容が返る。表示中に作成した後で非表示にした場合は、保持している最新フレームが返る。
+ * ただし作成後に最大化・復元してから非表示にすると、環境によっては、再び表示するまで Capture が WGC_STATUS_INVALID_WINDOW になることがある (WGC_Session はそのまま使える)。
  * 表示した直後 (DWM がまだ一度も合成していない) のウィンドウは、最初のフレームが空 (全画素 0) のことがある。
  * WGC_Session の作成は 2 回目以降は速い (D3D デバイスと、プライマリモニターの GraphicsCaptureItem 1 つをプロセス内で保持するため。初回は 100ms 以上)。
  * 初回の遅さは、アプリの起動直後などに WGC_WarmUp を別スレッドで呼んでおくと避けられる。
@@ -101,7 +102,7 @@ typedef struct WGC_CaptureOptions
     DWORD region;     /* WGC_REGION_* */
     DWORD format;     /* WGC_FORMAT_* */
     DWORD flags;      /* WGC_CAPTURE_* の組み合わせ */
-    DWORD timeoutMs;  /* フレームを待つ最大時間 (ms)。0 なら既定値 (1000ms) */
+    DWORD timeoutMs;  /* フレームを待つ最大時間 (ms)。0 なら既定値 (1000ms)。最大化・復元の後の Capture は、これより長く (1 秒程度まで) 待つことがある */
 } WGC_CaptureOptions;
 
 typedef struct WGC_Session WGC_Session;

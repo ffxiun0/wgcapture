@@ -23,6 +23,8 @@
     </ClCompile>
     <Link>
       <GenerateDebugInformation>true</GenerateDebugInformation>
+      <!-- PDB の絶対パス (アカウント名などを含む) をバイナリに残さず、ファイル名だけにする -->
+      <AdditionalOptions>/PDBALTPATH:%_PDB% %(AdditionalOptions)</AdditionalOptions>
     </Link>
     <Link Condition="'$(Configuration)' == 'Release'">
       <EnableCOMDATFolding>true</EnableCOMDATFolding>

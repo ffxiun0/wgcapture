@@ -124,9 +124,10 @@ namespace wgcapture
         if (src.format == dstFormat)
         {
             const size_t rowBytes = static_cast<size_t>(src.width) * BytesPerPixel(dstFormat);
-            if (dstStride == src.pitch)
+            // 行末に余白があるときは行ごとにコピーする (dst が大きな画像の一部のとき、余白は隣の画素なので書き込まない)
+            if (dstStride == src.pitch && dstStride == rowBytes)
             {
-                std::memcpy(dst, src.data, dstStride * (src.height - 1) + rowBytes);
+                std::memcpy(dst, src.data, rowBytes * src.height);
             }
             else
             {

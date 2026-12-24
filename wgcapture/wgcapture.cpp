@@ -127,8 +127,9 @@ extern "C" BOOL WGC_CALL WGC_IsSupported(void)
 {
     try
     {
-        EnsureMta();
-        return CaptureSource::IsSupported() ? TRUE : FALSE;
+        bool supported = false;
+        RunOnMtaThread([&] { supported = CaptureSource::IsSupported(); });
+        return supported ? TRUE : FALSE;
     }
     catch (...)
     {

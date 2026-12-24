@@ -14,6 +14,11 @@
     <BaseIntermediateOutputPath>$(OutputProjectDir)obj\</BaseIntermediateOutputPath>
   </PropertyGroup>
 
+  <!-- PDB やソースの絶対パス (アカウント名などを含む) を配布用のバイナリに残さない。Debug はデバッガーがソースを探せるようそのままにする -->
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.csproj' And '$(Configuration)' == 'Release'">
+    <PathMap>$(MSBuildThisFileDirectory)=/_/</PathMap>
+  </PropertyGroup>
+
   <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.vcxproj'">
     <OutDir>$(OutputNativeDir)</OutDir>
     <IntDir>$(OutputProjectDir)\obj\$(ArchName)\$(Configuration)\</IntDir>

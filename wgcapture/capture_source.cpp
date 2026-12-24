@@ -17,7 +17,7 @@ namespace wgcapture
         // 最後の Capture からこの時間は、フレーム到着時にも先読みのコピーを行う (使われないフレームのコピーで GPU を使い続けないよう期限を設ける)
         constexpr auto kStageAfterCapture = std::chrono::milliseconds(1000);
         // セッションを作り直した後、最初のフレームを待つ最短時間
-        constexpr DWORD kRestartFrameWaitMs = 1000;
+        constexpr auto kRestartFrameWait = std::chrono::milliseconds(1000);
 
         bool SameBox(const D3D11_BOX& a, const D3D11_BOX& b)
         {
@@ -182,16 +182,23 @@ namespace wgcapture
             DPI_AWARENESS_CONTEXT old = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             RECT frame{};
             RECT client{};
-            POINT origin{0, 0};
             HRESULT hr = DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &frame, sizeof(frame));
-            if (SUCCEEDED(hr) && (!GetClientRect(hwnd, &client) || !ClientToScreen(hwnd, &origin)))
+            if (SUCCEEDED(hr) && !GetClientRect(hwnd, &client))
                 hr = HRESULT_FROM_WIN32(GetLastError());
+            size = {client.right - client.left, client.bottom - client.top};
+            if (SUCCEEDED(hr))
+            {
+                // 右から左のレイアウト (WS_EX_LAYOUTRTL) ではクライアント座標の原点が右端になる。
+                // 矩形 (2 点) として変換すれば、その場合も left が画面上の左端になる
+                SetLastError(ERROR_SUCCESS); // 移動量 0 と失敗はどちらも戻り値 0 なので、エラーコードで区別する
+                if (MapWindowPoints(hwnd, nullptr, reinterpret_cast<POINT*>(&client), 2) == 0 && GetLastError() != ERROR_SUCCESS)
+                    hr = HRESULT_FROM_WIN32(GetLastError());
+            }
             if (old)
                 SetThreadDpiAwarenessContext(old);
             if (FAILED(hr))
                 return hr;
-            offset = {origin.x - frame.left, origin.y - frame.top};
-            size = {client.right - client.left, client.bottom - client.top};
+            offset = {client.left - frame.left, client.top - frame.top};
             return S_OK;
         }
 
@@ -387,24 +394,26 @@ namespace wgcapture
         return true;
     }
 
-    bool CaptureSource::RestartIfFrameMoved()
+    DWORD CaptureSource::RestartIfFrameMoved(HRESULT& hr)
     {
         // OS はセッション開始時の見えない枠の幅でフレームを切り出し続ける。そのため開始後に最大化・復元すると
         // (最大化中だけ上にも枠ができるので) フレームの内容が枠の幅の差だけずれ、ContentSize は正しいまま
         // 片側に枠やタイトルバーが入り、反対側が欠ける。枠の幅が開始時と変わっていたらセッションを作り直す
+        hr = S_OK;
         POINT border{};
-        if (!GetInvisibleBorder(hwnd_, border))
-            return false;
-        auto moved = [&] {
+        const bool hasBorder = GetInvisibleBorder(hwnd_, border);
+        auto needsRestart = [&] {
             std::lock_guard lock(device_->Mutex());
-            return !stopped_ && !closed_ && !restartFailed_ && hasStartBorder_ && !SamePoint(border, startBorder_);
+            if (stopped_ || closed_ || restartFailed_)
+                return false;
+            return restartPending_ || (hasBorder && hasStartBorder_ && !SamePoint(border, startBorder_));
         };
-        if (!moved())
-            return false;
+        if (!needsRestart())
+            return WGC_STATUS_OK;
 
         std::lock_guard closeLock(closeMutex_);
-        if (!moved()) // 他のスレッドが作り直した、または Close された
-            return false;
+        if (!needsRestart()) // 他のスレッドが作り直した、または Close された
+            return WGC_STATUS_OK;
 
         frameArrived_.revoke();
         itemClosed_.revoke();
@@ -412,14 +421,18 @@ namespace wgcapture
             // 処理中だった古いセッションのフレームも捨てるよう、先に世代を進めておく
             std::lock_guard lock(device_->Mutex());
             ++generation_;
+            restartPending_ = true;
             restartFrame_ = frameCount_; // これ以前のフレームは使わない
             device_->ReturnStaging(std::move(ready_));
         }
         TeardownWinRT(std::move(session_), std::move(pool_), std::move(item_));
+        {
+            std::lock_guard lock(device_->Mutex());
+            restartDeadline_ = std::chrono::steady_clock::now() + kRestartFrameWait;
+        }
 
         // WinRT の呼び出しは暗黙の MTA に属する一時スレッドで行う (呼び出し元が STA で入力同期呼び出し中でも失敗しないように)
         DWORD status = WGC_STATUS_OK;
-        HRESULT hr = S_OK;
         bool started = false;
         std::thread worker([&] {
             try
@@ -428,21 +441,34 @@ namespace wgcapture
             }
             catch (...)
             {
+                status = WGC_STATUS_ERROR;
                 hr = E_FAIL;
             }
         });
         worker.join();
-        if (!started)
         {
             std::lock_guard lock(device_->Mutex());
-            if (status == WGC_STATUS_INVALID_WINDOW || !IsWindow(hwnd_))
-                closed_ = true;
+            if (started)
+            {
+                restartPending_ = false;
+            }
             else
-                restartFailed_ = true;
-            lastHResult_ = FAILED(hr) ? hr : E_FAIL;
+            {
+                if (!IsWindow(hwnd_))
+                {
+                    closed_ = true;
+                    status = WGC_STATUS_WINDOW_CLOSED;
+                }
+                else if (status != WGC_STATUS_INVALID_WINDOW)
+                {
+                    restartFailed_ = true;
+                }
+                // INVALID_WINDOW は、非表示の間だけ OS が拒否しているなど一時的なことがあるので、次の Capture でまた試す (restartPending_)
+                lastHResult_ = hr;
+            }
         }
         frameCv_.notify_all();
-        return true;
+        return status;
     }
 
     CaptureSource::~CaptureSource()
@@ -477,7 +503,7 @@ namespace wgcapture
     DWORD CaptureSource::Status()
     {
         std::lock_guard lock(device_->Mutex());
-        if (deviceLost_)
+        if (CheckDeviceLost())
             return WGC_STATUS_DEVICE_LOST;
         if (closed_ || !IsWindow(hwnd_))
             return WGC_STATUS_WINDOW_CLOSED;
@@ -512,6 +538,15 @@ namespace wgcapture
         // device_->Mutex() 保持中に呼ぶ
         deviceLost_ = true;
         lastHResult_ = hr;
+        frameCv_.notify_all(); // 新しいフレームを待っている Capture を起こす
+    }
+
+    bool CaptureSource::CheckDeviceLost()
+    {
+        // device_->Mutex() 保持中に呼ぶ
+        if (!deviceLost_ && device_->IsLost())
+            MarkDeviceLost(device_->Device()->GetDeviceRemovedReason());
+        return deviceLost_;
     }
 
     void CaptureSource::OnFrameArrived(const wgc::Direct3D11CaptureFramePool& pool, uint64_t generation)
@@ -626,7 +661,12 @@ namespace wgcapture
             return;
         }
 
-        RestartIfFrameMoved();
+        HRESULT restartHr = S_OK;
+        if (const DWORD status = RestartIfFrameMoved(restartHr); status != WGC_STATUS_OK)
+        {
+            image.SetError(status, restartHr);
+            return;
+        }
 
         POINT clientOffset{};
         SIZE clientSize{};
@@ -642,13 +682,15 @@ namespace wgcapture
 
         std::unique_lock lock(device_->Mutex());
         // セッションを作り直した後は、新しいセッションのフレームだけを使う。
-        // 最初のフレームは静止したウィンドウでも届くので、短いタイムアウトが指定されていても少し待つ
+        // 最初のフレームは静止したウィンドウでも届くので、短いタイムアウトが指定されていても作り直しから一定時間は待つ
         const uint64_t base = std::max(request.waitNewFrame ? frameCount_ : 0, restartFrame_);
-        const DWORD timeoutMs = frameCount_ <= restartFrame_ ? std::max(request.timeoutMs, kRestartFrameWaitMs) : request.timeoutMs;
-        const bool arrived = frameCv_.wait_for(lock, std::chrono::milliseconds(timeoutMs), [&] {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(request.timeoutMs);
+        if (frameCount_ <= restartFrame_)
+            deadline = std::max(deadline, restartDeadline_); // 作り直していなければ restartDeadline_ は過去の時刻
+        const bool arrived = frameCv_.wait_until(lock, deadline, [&] {
             return frameCount_ > base || closed_ || stopped_ || deviceLost_ || restartFailed_;
         });
-        if (deviceLost_)
+        if (CheckDeviceLost())
         {
             image.SetError(WGC_STATUS_DEVICE_LOST, lastHResult_);
             return;

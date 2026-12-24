@@ -18,11 +18,13 @@ namespace wgcapture_tests
 
         // dpiContext: ウィンドウを作るスレッドの DPI コンテキスト。PMv2 なら clientWidth/Height は物理ピクセル、
         // DPI 非対応 (UNAWARE) なら論理ピクセル (OS が拡大して表示する)
-        TestWindow(int clientWidth, int clientHeight, COLORREF color, DPI_AWARENESS_CONTEXT dpiContext = DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
+        // exStyle: 拡張ウィンドウスタイル (WS_EX_LAYOUTRTL など)
+        TestWindow(int clientWidth, int clientHeight, COLORREF color, DPI_AWARENESS_CONTEXT dpiContext = DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+                   DWORD exStyle = 0)
             : color_(color)
         {
             HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-            thread_ = std::thread([=, this] { Run(clientWidth, clientHeight, dpiContext, ready); });
+            thread_ = std::thread([=, this] { Run(clientWidth, clientHeight, dpiContext, exStyle, ready); });
             WaitForSingleObject(ready, INFINITE);
             CloseHandle(ready);
             // 表示直後のウィンドウは DWM がまだ合成しておらず、その時点で始めたキャプチャの最初のフレームが
@@ -81,7 +83,7 @@ namespace wgcapture_tests
         }
 
     private:
-        void Run(int clientWidth, int clientHeight, DPI_AWARENESS_CONTEXT dpiContext, HANDLE ready)
+        void Run(int clientWidth, int clientHeight, DPI_AWARENESS_CONTEXT dpiContext, DWORD exStyle, HANDLE ready)
         {
             SetThreadDpiAwarenessContext(dpiContext);
 
@@ -94,8 +96,8 @@ namespace wgcapture_tests
 
             const DWORD style = WS_OVERLAPPEDWINDOW;
             RECT rc{0, 0, clientWidth, clientHeight};
-            AdjustWindowRectExForDpi(&rc, style, FALSE, 0, GetDpiFromDpiAwarenessContext(dpiContext) ? GetDpiFromDpiAwarenessContext(dpiContext) : GetDpiForSystem());
-            hwnd_ = CreateWindowExW(0, wc.lpszClassName, L"wgcapture test target", style, 100, 100,
+            AdjustWindowRectExForDpi(&rc, style, FALSE, exStyle, GetDpiFromDpiAwarenessContext(dpiContext) ? GetDpiFromDpiAwarenessContext(dpiContext) : GetDpiForSystem());
+            hwnd_ = CreateWindowExW(exStyle, wc.lpszClassName, L"wgcapture test target", style, 100, 100,
                                     rc.right - rc.left, rc.bottom - rc.top, nullptr, nullptr, wc.hInstance, this);
             ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
             UpdateWindow(hwnd_);
