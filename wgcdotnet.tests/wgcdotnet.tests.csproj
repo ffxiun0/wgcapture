@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- wgcdotnet の単体テスト (vstest で実行する)。Visual Studio に付属する MSTest を使うので、パッケージの取得は不要。
+       付属の MSTest は .NET Framework 用なので、wgcdotnet の net48 版だけを確認する -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Platforms>x64;x86</Platforms>
+    <IsPackable>false</IsPackable>
+    <VsMSTestDir>$([MSBuild]::GetVsInstallRoot())\Common7\IDE\PublicAssemblies\</VsMSTestDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\wgcdotnet\wgcdotnet.csproj" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="Microsoft.VisualStudio.QualityTools.UnitTestFramework">
+      <HintPath>$(VsMSTestDir)Microsoft.VisualStudio.QualityTools.UnitTestFramework.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+
+  <!-- wgcapture.dll を出力先へコピーする。先に wgcapture をビルドしておくこと -->
+  <Target Name="CopyWgcaptureNative" AfterTargets="Build">
+    <ItemGroup>
+      <WgcNativeFile Include="$(OutputNativeDir)wgcapture.dll;$(OutputNativeDir)wgcapture.pdb" />
+    </ItemGroup>
+    <Warning Condition="!Exists('$(OutputNativeDir)wgcapture.dll')" Text="wgcapture.dll ($(ArchName) $(Configuration)) が見つかりません: $(OutputNativeDir)" />
+    <Copy SourceFiles="@(WgcNativeFile)" DestinationFolder="$(OutputPath)" Condition="Exists('%(FullPath)')" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

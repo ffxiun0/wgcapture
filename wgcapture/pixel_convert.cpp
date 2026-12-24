@@ -2,6 +2,7 @@
 #include "pixel_convert.h"
 
 #include <array>
+#include <bit>
 #include <cmath>
 #include <limits>
 
@@ -12,17 +13,14 @@ namespace wgcapture
         // IEEE 754 半精度 → 単精度
         float HalfToFloat(uint16_t h)
         {
-            const uint32_t sign = (h >> 15) & 1u;
             const uint32_t exp = (h >> 10) & 0x1Fu;
             const uint32_t mant = h & 0x3FFu;
             float v;
             if (exp == 0)
-                v = std::ldexp(static_cast<float>(mant), -24); // 非正規化数
-            else if (exp == 31)
-                v = mant ? std::numeric_limits<float>::quiet_NaN() : std::numeric_limits<float>::infinity();
-            else
-                v = std::ldexp(static_cast<float>(mant | 0x400u), static_cast<int>(exp) - 25);
-            return sign ? -v : v;
+                v = static_cast<float>(mant) * (1.0f / 16777216.0f); // 非正規化数 (2^-24 単位)
+            else // 指数のバイアスを 15 から 127 に直す。31 は無限大・NaN
+                v = std::bit_cast<float>((exp == 31 ? 255u : exp + 112u) << 23 | mant << 13);
+            return h & 0x8000u ? -v : v;
         }
 
         uint8_t ToByte(float v)
@@ -39,12 +37,29 @@ namespace wgcapture
             return v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;
         }
 
+        constexpr uint16_t kHalfOne = 0x3C00;      // 半精度の 1.0
+        constexpr uint16_t kHalfInfinity = 0x7C00; // これより大きい正の値は NaN
+
         // 半精度の値 (65536 通り) → 8bit の変換表
         struct HalfTable
         {
+            static constexpr uint32_t kGammaSteps = 16384;
+
             float scale = 0.0f;
-            std::array<uint8_t, 65536> color{}; // scale で割って sRGB ガンマ
+            std::array<uint8_t, 65536> color{}; // scale で割って sRGB ガンマ (不透明な画素用)
             std::array<uint8_t, 65536> alpha{}; // そのまま 0〜1
+            std::array<float, kGammaSteps + 1> gamma{}; // リニアの 0〜1 を kGammaSteps 等分した値 → sRGB ガンマ (半透明の画素用)
+
+            // 半透明の画素の色を変換する。フレームの色は乗算済みアルファなので、アルファで割って元の色に戻してからガンマをかけ、
+            // もう一度アルファをかける (乗算済みのままガンマをかけると色がアルファを超え、合成したときに明るくなる)
+            // inverse は 1 / (scale * a)
+            uint8_t Translucent(uint16_t half, float a, float inverse) const
+            {
+                if (half == 0 || half > kHalfInfinity) // 0、負の値、NaN
+                    return 0;
+                const float v = std::min(HalfToFloat(half) * inverse, 1.0f);
+                return static_cast<uint8_t>(gamma[static_cast<uint32_t>(v * kGammaSteps + 0.5f)] * a * 255.0f + 0.5f);
+            }
         };
 
         // 直近に使った変換表を使い回す (SDR 白レベルが変わったときだけ作り直す)
@@ -64,6 +79,8 @@ namespace wgcapture
                 t->color[i] = ToByte(std::isnan(v) ? 0.0f : LinearToSrgb(std::clamp(v * inv, 0.0f, 1.0f)));
                 t->alpha[i] = ToByte(v);
             }
+            for (uint32_t i = 0; i <= HalfTable::kGammaSteps; ++i)
+                t->gamma[i] = std::min(LinearToSrgb(static_cast<float>(i) / HalfTable::kGammaSteps), 1.0f);
             cached = t;
             return cached;
         }
@@ -86,6 +103,36 @@ namespace wgcapture
             uint16_t v;
             std::memcpy(&v, p, 2);
             return v;
+        }
+
+        // RGBA16F → 8bit。R / G / B は出力の 1 ピクセル内での位置。DstBpp が 4 なら 4 バイト目にアルファを入れる
+        template <UINT DstBpp, UINT R, UINT G, UINT B>
+        void ConvertHalfRows(const PixelSource& src, uint8_t* dst, size_t dstStride, const HalfTable& table)
+        {
+            const uint8_t* c = table.color.data();
+            ConvertRows<8, DstBpp>(src, dst, dstStride, [c, &table](const uint8_t* s, uint8_t* d) {
+                const uint16_t a = Load16(s + 6);
+                if (a >= kHalfOne && a <= kHalfInfinity) // 不透明 (ほとんどの画素)
+                {
+                    d[R] = c[Load16(s + 0)];
+                    d[G] = c[Load16(s + 2)];
+                    d[B] = c[Load16(s + 4)];
+                }
+                else if (a > 0 && a < kHalfOne)
+                {
+                    const float alpha = HalfToFloat(a);
+                    const float inverse = 1.0f / (table.scale * alpha);
+                    d[R] = table.Translucent(Load16(s + 0), alpha, inverse);
+                    d[G] = table.Translucent(Load16(s + 2), alpha, inverse);
+                    d[B] = table.Translucent(Load16(s + 4), alpha, inverse);
+                }
+                else // 透明 (負の値や NaN も)
+                {
+                    d[R] = d[G] = d[B] = 0;
+                }
+                if constexpr (DstBpp == 4)
+                    d[3] = table.alpha[a];
+            });
         }
     }
 
@@ -161,32 +208,16 @@ namespace wgcapture
 
         // RGBA16F → 8bit
         auto table = GetHalfTable(src.sdrWhiteScale > 0.0f ? src.sdrWhiteScale : 1.0f);
-        const uint8_t* c = table->color.data();
-        const uint8_t* a = table->alpha.data();
         switch (dstFormat)
         {
         case WGC_FORMAT_BGRA8:
-            ConvertRows<8, 4>(src, dst, dstStride, [=](const uint8_t* s, uint8_t* d) {
-                d[0] = c[Load16(s + 4)];
-                d[1] = c[Load16(s + 2)];
-                d[2] = c[Load16(s + 0)];
-                d[3] = a[Load16(s + 6)];
-            });
+            ConvertHalfRows<4, 2, 1, 0>(src, dst, dstStride, *table);
             break;
         case WGC_FORMAT_RGBA8:
-            ConvertRows<8, 4>(src, dst, dstStride, [=](const uint8_t* s, uint8_t* d) {
-                d[0] = c[Load16(s + 0)];
-                d[1] = c[Load16(s + 2)];
-                d[2] = c[Load16(s + 4)];
-                d[3] = a[Load16(s + 6)];
-            });
+            ConvertHalfRows<4, 0, 1, 2>(src, dst, dstStride, *table);
             break;
         case WGC_FORMAT_BGR24:
-            ConvertRows<8, 3>(src, dst, dstStride, [=](const uint8_t* s, uint8_t* d) {
-                d[0] = c[Load16(s + 4)];
-                d[1] = c[Load16(s + 2)];
-                d[2] = c[Load16(s + 0)];
-            });
+            ConvertHalfRows<3, 2, 1, 0>(src, dst, dstStride, *table);
             break;
         default:
             return false;

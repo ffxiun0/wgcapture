@@ -51,23 +51,26 @@ namespace wgcapture
         }
 
         // フレームプールの初期サイズ。
-        // サイズ変更後の最初のフレームは古いサイズのバッファに切り詰められて届き、Recreate した後は
-        // 内容が変わるまで次のフレームが来ない。静止したウィンドウでも正しく取れるよう、
-        // 通常のリサイズでは Recreate が不要になるように仮想画面全体以上の大きさで確保しておく
-        winrt::Windows::Graphics::SizeInt32 InitialPoolSize(winrt::Windows::Graphics::SizeInt32 itemSize)
+        // プールより大きくなったウィンドウのフレームは切り詰められて届き、プールを Recreate しても内容が変わるまで次のフレームは来ない。
+        // その場合はセッションごと作り直す (RestartIfNeeded) が、通常のリサイズでは不要になるように仮想画面全体以上の大きさで確保しておく。
+        // 仮想画面がテクスチャの上限 maxSize より大きい環境 (横に並べた複数の 4K モニターなど) では上限までにする
+        winrt::Windows::Graphics::SizeInt32 InitialPoolSize(winrt::Windows::Graphics::SizeInt32 itemSize, int32_t maxSize)
         {
             DPI_AWARENESS_CONTEXT old = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             const int screenW = GetSystemMetrics(SM_CXVIRTUALSCREEN);
             const int screenH = GetSystemMetrics(SM_CYVIRTUALSCREEN);
             if (old)
                 SetThreadDpiAwarenessContext(old);
-            return {std::max(itemSize.Width, screenW), std::max(itemSize.Height, screenH)};
+            return {std::max(itemSize.Width, std::min(screenW, maxSize)), std::max(itemSize.Height, std::min(screenH, maxSize))};
         }
 
-        // 内容がプールより大きくなったときの新しいプールサイズ (再発を減らすため余裕を持たせる)
-        winrt::Windows::Graphics::SizeInt32 GrowPoolSize(winrt::Windows::Graphics::SizeInt32 pool, winrt::Windows::Graphics::SizeInt32 content)
+        // 内容がプールより大きくなったときの新しいプールサイズ (再発を減らすため、上限 maxSize の範囲で余裕を持たせる)
+        winrt::Windows::Graphics::SizeInt32 GrowPoolSize(winrt::Windows::Graphics::SizeInt32 pool, winrt::Windows::Graphics::SizeInt32 content,
+                                                         int32_t maxSize)
         {
-            auto grow = [](int32_t current, int32_t needed) { return needed <= current ? current : needed + needed / 4; };
+            auto grow = [maxSize](int32_t current, int32_t needed) {
+                return needed <= current ? current : std::max(needed, std::min(needed + needed / 4, maxSize));
+            };
             return {grow(pool.Width, content.Width), grow(pool.Height, content.Height)};
         }
 
@@ -264,7 +267,10 @@ namespace wgcapture
         int v = cached.load();
         if (v == 0)
         {
-            v = wgc::GraphicsCaptureSession::IsSupported() ? 1 : 2;
+            // GraphicsCaptureSession::IsSupported は 1803 からあるが、ウィンドウのキャプチャに使う IGraphicsCaptureItemInterop::CreateForWindow は
+            // 1903 (UniversalApiContract 8.0) 以降にしかないので、OS のバージョンも確かめる
+            const bool hasInterop = wfm::ApiInformation::IsApiContractPresent(L"Windows.Foundation.UniversalApiContract", 8);
+            v = hasInterop && wgc::GraphicsCaptureSession::IsSupported() ? 1 : 2;
             cached.store(v);
         }
         return v == 1;
@@ -313,7 +319,7 @@ namespace wgcapture
 
     bool CaptureSource::Start(DWORD& status, HRESULT& hr)
     {
-        // 開始時点の見えない枠の幅を覚えておく (OS はセッション中この幅でフレームを切り出し続ける。RestartIfFrameMoved を参照)
+        // 開始時点の見えない枠の幅を覚えておく (OS はセッション中この幅でフレームを切り出し続ける。RestartIfNeeded を参照)
         POINT border{};
         const bool hasBorder = GetInvisibleBorder(hwnd_, border);
 
@@ -350,8 +356,13 @@ namespace wgcapture
                 status = WGC_STATUS_INVALID_WINDOW;
                 return false;
             }
-            if (poolSize_.Width < itemSize.Width || poolSize_.Height < itemSize.Height)
-                poolSize_ = InitialPoolSize(itemSize);
+            winrt::Windows::Graphics::SizeInt32 poolSize;
+            {
+                std::lock_guard lock(device_->Mutex());
+                if (poolSize_.Width < itemSize.Width || poolSize_.Height < itemSize.Height)
+                    poolSize_ = InitialPoolSize(itemSize, device_->MaxTextureSize());
+                poolSize = poolSize_;
+            }
 
             // 作り直し前のセッションのフレームを取り込まないよう、世代番号を渡す
             std::weak_ptr<CaptureSource> weak = weak_from_this();
@@ -360,7 +371,7 @@ namespace wgcapture
                     self->OnItemClosed();
             });
 
-            pool_ = wgc::Direct3D11CaptureFramePool::CreateFreeThreaded(device_->WinRTDevice(), poolFormat_, kPoolBuffers, poolSize_);
+            pool_ = wgc::Direct3D11CaptureFramePool::CreateFreeThreaded(device_->WinRTDevice(), poolFormat_, kPoolBuffers, poolSize);
             frameArrived_ = pool_.FrameArrived(winrt::auto_revoke, [weak, generation](const wgc::Direct3D11CaptureFramePool& pool, auto&&) {
                 if (auto self = weak.lock())
                     self->OnFrameArrived(pool, generation);
@@ -394,11 +405,12 @@ namespace wgcapture
         return true;
     }
 
-    DWORD CaptureSource::RestartIfFrameMoved(HRESULT& hr)
+    DWORD CaptureSource::RestartIfNeeded(HRESULT& hr)
     {
         // OS はセッション開始時の見えない枠の幅でフレームを切り出し続ける。そのため開始後に最大化・復元すると
         // (最大化中だけ上にも枠ができるので) フレームの内容が枠の幅の差だけずれ、ContentSize は正しいまま
-        // 片側に枠やタイトルバーが入り、反対側が欠ける。枠の幅が開始時と変わっていたらセッションを作り直す
+        // 片側に枠やタイトルバーが入り、反対側が欠ける。枠の幅が開始時と変わっていたらセッションを作り直す。
+        // フレームがプールに収まらず切り詰められたとき (poolTooSmall_) も作り直す。静止したウィンドウでも、新しいセッションなら最初のフレームが届く
         hr = S_OK;
         POINT border{};
         const bool hasBorder = GetInvisibleBorder(hwnd_, border);
@@ -406,7 +418,7 @@ namespace wgcapture
             std::lock_guard lock(device_->Mutex());
             if (stopped_ || closed_ || restartFailed_)
                 return false;
-            return restartPending_ || (hasBorder && hasStartBorder_ && !SamePoint(border, startBorder_));
+            return restartPending_ || poolTooSmall_ || (hasBorder && hasStartBorder_ && !SamePoint(border, startBorder_));
         };
         if (!needsRestart())
             return WGC_STATUS_OK;
@@ -422,6 +434,7 @@ namespace wgcapture
             std::lock_guard lock(device_->Mutex());
             ++generation_;
             restartPending_ = true;
+            poolTooSmall_ = false;
             restartFrame_ = frameCount_; // これ以前のフレームは使わない
             device_->ReturnStaging(std::move(ready_));
         }
@@ -574,6 +587,15 @@ namespace wgcapture
                 std::lock_guard lock(device_->Mutex());
                 if (stopped_ || generation != generation_) // 作り直し前のセッションのフレーム
                     return;
+                if (contentSize.Width > static_cast<int32_t>(desc.Width) || contentSize.Height > static_cast<int32_t>(desc.Height))
+                {
+                    // ウィンドウがプールより大きくなり、右や下が切り詰められている。このフレームは使わず、次の (または待っている) Capture で作り直す
+                    poolSize_ = GrowPoolSize(poolSize_, contentSize, device_->MaxTextureSize());
+                    poolTooSmall_ = true;
+                    frameCv_.notify_all();
+                    return;
+                }
+                poolTooSmall_ = false; // 作り直す前に、収まる大きさに戻った
                 if (!latest_ || latestTexWidth_ < w || latestTexHeight_ < h)
                 {
                     // 保持用テクスチャは縮めずに必要な分だけ拡大する
@@ -621,13 +643,6 @@ namespace wgcapture
             }
             frameCv_.notify_all();
             frame.Close();
-
-            // 内容がプールに収まらなくなったときだけフレームプールを作り直す (小さくなる分にはそのまま)
-            if (contentSize.Width > poolSize_.Width || contentSize.Height > poolSize_.Height)
-            {
-                poolSize_ = GrowPoolSize(poolSize_, contentSize);
-                pool.Recreate(device_->WinRTDevice(), poolFormat_, kPoolBuffers, poolSize_);
-            }
         }
         catch (const winrt::hresult_error& e)
         {
@@ -661,54 +676,66 @@ namespace wgcapture
             return;
         }
 
-        HRESULT restartHr = S_OK;
-        if (const DWORD status = RestartIfFrameMoved(restartHr); status != WGC_STATUS_OK)
-        {
-            image.SetError(status, restartHr);
-            return;
-        }
-
         POINT clientOffset{};
         SIZE clientSize{};
-        if (request.region == WGC_REGION_CLIENT)
+        const auto requestedDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(request.timeoutMs);
+        std::unique_lock lock(device_->Mutex(), std::defer_lock);
+        for (;;)
         {
-            HRESULT hr = GetClientArea(hwnd_, clientOffset, clientSize);
-            if (FAILED(hr))
+            HRESULT restartHr = S_OK;
+            if (const DWORD status = RestartIfNeeded(restartHr); status != WGC_STATUS_OK)
             {
-                image.SetError(WGC_STATUS_ERROR, hr);
+                image.SetError(status, restartHr);
                 return;
             }
-        }
 
-        std::unique_lock lock(device_->Mutex());
-        // セッションを作り直した後は、新しいセッションのフレームだけを使う。
-        // 最初のフレームは静止したウィンドウでも届くので、短いタイムアウトが指定されていても作り直しから一定時間は待つ
-        const uint64_t base = std::max(request.waitNewFrame ? frameCount_ : 0, restartFrame_);
-        auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(request.timeoutMs);
-        if (frameCount_ <= restartFrame_)
-            deadline = std::max(deadline, restartDeadline_); // 作り直していなければ restartDeadline_ は過去の時刻
-        const bool arrived = frameCv_.wait_until(lock, deadline, [&] {
-            return frameCount_ > base || closed_ || stopped_ || deviceLost_ || restartFailed_;
-        });
-        if (CheckDeviceLost())
-        {
-            image.SetError(WGC_STATUS_DEVICE_LOST, lastHResult_);
-            return;
-        }
-        if (closed_ || stopped_)
-        {
-            image.SetError(WGC_STATUS_WINDOW_CLOSED, S_OK);
-            return;
-        }
-        if (restartFailed_)
-        {
-            image.SetError(RestartFailedStatus(), lastHResult_);
-            return;
-        }
-        if (!arrived)
-        {
-            image.SetError(frameCount_ <= restartFrame_ ? WGC_STATUS_NO_FRAME : WGC_STATUS_TIMEOUT, HRESULT_FROM_WIN32(ERROR_TIMEOUT));
-            return;
+            if (request.region == WGC_REGION_CLIENT)
+            {
+                HRESULT hr = GetClientArea(hwnd_, clientOffset, clientSize);
+                if (FAILED(hr))
+                {
+                    image.SetError(WGC_STATUS_ERROR, hr);
+                    return;
+                }
+            }
+
+            lock.lock();
+            // セッションを作り直した後は、新しいセッションのフレームだけを使う。
+            // 最初のフレームは静止したウィンドウでも届くので、短いタイムアウトが指定されていても作り直しから一定時間は待つ
+            const uint64_t base = std::max(request.waitNewFrame ? frameCount_ : 0, restartFrame_);
+            auto deadline = requestedDeadline;
+            if (frameCount_ <= restartFrame_)
+                deadline = std::max(deadline, restartDeadline_); // 作り直していなければ restartDeadline_ は過去の時刻
+            const bool arrived = frameCv_.wait_until(lock, deadline, [&] {
+                return poolTooSmall_ || frameCount_ > base || closed_ || stopped_ || deviceLost_ || restartFailed_;
+            });
+            if (CheckDeviceLost())
+            {
+                image.SetError(WGC_STATUS_DEVICE_LOST, lastHResult_);
+                return;
+            }
+            if (closed_ || stopped_)
+            {
+                image.SetError(WGC_STATUS_WINDOW_CLOSED, S_OK);
+                return;
+            }
+            if (restartFailed_)
+            {
+                image.SetError(RestartFailedStatus(), lastHResult_);
+                return;
+            }
+            if (poolTooSmall_)
+            {
+                // 待っている間にウィンドウがプールより大きくなった。作り直して、位置と大きさの取得からやり直す
+                lock.unlock();
+                continue;
+            }
+            if (!arrived)
+            {
+                image.SetError(frameCount_ <= restartFrame_ ? WGC_STATUS_NO_FRAME : WGC_STATUS_TIMEOUT, HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+                return;
+            }
+            break;
         }
 
         D3D11_BOX box{0, 0, 0, latestWidth_, latestHeight_, 1};

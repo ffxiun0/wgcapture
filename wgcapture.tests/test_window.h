@@ -78,6 +78,7 @@ namespace wgcapture_tests
             int dx = (wr.right - wr.left) - cr.right;
             int dy = (wr.bottom - wr.top) - cr.bottom;
             SetWindowPos(hwnd_, nullptr, 0, 0, width + dx, height + dy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            UpdateWindow(hwnd_); // 描画もここで終わらせ、以後は静止した状態にする
             if (old)
                 SetThreadDpiAwarenessContext(old);
         }
@@ -86,6 +87,9 @@ namespace wgcapture_tests
         void Run(int clientWidth, int clientHeight, DPI_AWARENESS_CONTEXT dpiContext, DWORD exStyle, HANDLE ready)
         {
             SetThreadDpiAwarenessContext(dpiContext);
+            // 他のウィンドウが閉じたときに OS がこのウィンドウをアクティブにすると、枠が描き直されて新しいフレームが届く。
+            // 「静止したウィンドウにはフレームが届かない」ことを確認するテストが失敗しないよう、アクティブにされないようにする
+            exStyle |= WS_EX_NOACTIVATE;
 
             WNDCLASSEXW wc{sizeof(wc)};
             wc.lpfnWndProc = WndProc;
@@ -121,6 +125,9 @@ namespace wgcapture_tests
             case WM_SET_COLOR:
                 self->color_ = static_cast<COLORREF>(w);
                 RedrawWindow(h, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+                return 0;
+            case WM_GETMINMAXINFO: // 仮想画面より大きくできるようにする (既定では仮想画面の大きさまで)
+                reinterpret_cast<MINMAXINFO*>(l)->ptMaxTrackSize = {30000, 30000};
                 return 0;
             case WM_ERASEBKGND:
                 return 1;

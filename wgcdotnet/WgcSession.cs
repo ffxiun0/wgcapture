@@ -50,7 +50,7 @@ namespace wgcdotnet
         /// </summary>
         /// <param name="region">キャプチャ領域</param>
         /// <param name="format">ピクセル形式</param>
-        /// <param name="waitNewFrame">前回の Capture 以降の新しいフレームを待つ</param>
+        /// <param name="waitNewFrame">呼び出し後に届く新しいフレームを待つ (false なら保持している最新のフレームをすぐに返す)</param>
         /// <param name="timeoutMs">フレームを待つ最大時間 (ミリ秒)</param>
         /// <exception cref="WgcTimeoutException">時間内にフレームが届かなかった</exception>
         /// <exception cref="WgcMinimizedException">ウィンドウが最小化されている</exception>

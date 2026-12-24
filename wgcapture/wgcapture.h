@@ -73,7 +73,8 @@ extern "C" {
 #define WGC_FORMAT_RGBA16F  4u  /* 16bit 浮動小数 x 4, R,G,B,A。scRGB (リニア, 1.0 = 80 nit)。WGC_SESSION_HDR 指定時のみ (未指定なら WGC_STATUS_INVALID_ARGUMENT) */
 
 /* HDR (WGC_SESSION_HDR) で受け取ったフレームを 8bit 形式で取得すると、そのフレームが届いた時点のモニターの
-   SDR 白レベル (「SDR コンテンツの明るさ」) を 1.0 として 0〜1 に切り詰め、sRGB ガンマをかけて変換する。HDR を指定しない場合は OS が SDR に変換したフレームを受け取る。
+   SDR 白レベル (「SDR コンテンツの明るさ」) を 1.0 として 0〜1 に切り詰め、sRGB ガンマをかけて変換する
+   (半透明の画素は、アルファで割った色を変換してからアルファをかけ直す。結果は BGRA8 と同じく乗算済みアルファ)。HDR を指定しない場合は OS が SDR に変換したフレームを受け取る。
    注意: 「SDR コンテンツの明るさ」を変えた直後は、変更前の明るさのまま描かれたフレームが届くことがあり (フレームにはどの明るさで
    描かれたかの情報がない)、対象ウィンドウが描き直されるまで 8bit への変換結果が明るすぎ/暗すぎになる。
    8bit の画像だけが必要なら WGC_SESSION_HDR を指定しない方が確実 */
@@ -102,7 +103,7 @@ typedef struct WGC_CaptureOptions
     DWORD region;     /* WGC_REGION_* */
     DWORD format;     /* WGC_FORMAT_* */
     DWORD flags;      /* WGC_CAPTURE_* の組み合わせ */
-    DWORD timeoutMs;  /* フレームを待つ最大時間 (ms)。0 なら既定値 (1000ms)。最大化・復元の後の Capture は、これより長く (1 秒程度まで) 待つことがある */
+    DWORD timeoutMs;  /* フレームを待つ最大時間 (ms)。0 なら既定値 (1000ms)。最大化・復元の後や、画面より大きく広げた後の Capture は、これより長く (1 秒程度まで) 待つことがある */
 } WGC_CaptureOptions;
 
 typedef struct WGC_Session WGC_Session;

@@ -22,6 +22,9 @@ namespace wgcapture
         // デバイスが失われていないか
         bool IsLost() const { return FAILED(device_->GetDeviceRemovedReason()); }
 
+        // テクスチャの幅・高さの上限 (機能レベル 11 以上は 16384、10 は 8192)
+        int32_t MaxTextureSize() const { return device_->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0 ? 16384 : 8192; }
+
         ID3D11Device* Device() const { return device_.get(); }
         ID3D11DeviceContext* Context() const { return context_.get(); }
         const winrt::Windows::Graphics::DirectX::Direct3D11::IDirect3DDevice& WinRTDevice() const { return winrtDevice_; }

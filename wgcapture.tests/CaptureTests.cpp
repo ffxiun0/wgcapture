@@ -130,6 +130,16 @@ namespace wgcapture_tests
             }
         }
 
+        // 仮想画面 (全モニターを囲む矩形) の幅 (物理ピクセル)
+        int VirtualScreenWidth()
+        {
+            auto old = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            const int width = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+            if (old)
+                SetThreadDpiAwarenessContext(old);
+            return width;
+        }
+
         void AssertStatus(DWORD expected, DWORD actual)
         {
             Assert::AreEqual(static_cast<unsigned long>(expected), static_cast<unsigned long>(actual));
@@ -478,6 +488,73 @@ namespace wgcapture_tests
             }
         }
 
+        // 開始後に仮想画面より大きく広げても、静止したままで全体が取れる (右側が切り詰められた画像を OK で返さない)
+        TEST_METHOD(ResizeBeyondVirtualScreen_IsComplete)
+        {
+            const int width = VirtualScreenWidth() + 600;
+            if (width > 16000)
+            {
+                Logger::WriteMessage(L"skipped: 仮想画面が広く、テクスチャの上限 (16384px) に収まらない");
+                return;
+            }
+            // 広げた後のフレームが 1 つだけのときに切り詰められた画像が残る。合成のタイミングによるので、何度か試す
+            for (int round = 0; round < 4; ++round)
+            {
+                TestWindow tw(400, 300, kGreen);
+                Window w(WGC_Session_CreateForWindow(tw.Handle(), nullptr));
+                CaptureUntilCenter(w.p, WGC_REGION_CLIENT, kGreen);
+
+                tw.ResizeClient(width, 300);
+                Assert::AreEqual(static_cast<long>(width), tw.PhysicalClientSize().cx);
+                Sleep(200); // 新しいフレームが届かなくなるまで待つ
+                auto opt = Options(WGC_REGION_CLIENT);
+                for (int i = 0; i < 2; ++i)
+                {
+                    Image img(WGC_Session_Capture(w.p, &opt));
+                    AssertStatus(WGC_STATUS_OK, WGC_Image_GetStatus(img.p));
+                    Assert::AreEqual(static_cast<unsigned long>(width), static_cast<unsigned long>(WGC_Image_GetWidth(img.p)));
+                    Assert::AreEqual(300ul, static_cast<unsigned long>(WGC_Image_GetHeight(img.p)));
+                    Assert::IsTrue(PixelIs(img.p, 200, 150, kGreen), Describe(img.p, 200, 150).c_str()); // 画面外は OS が描画しないので、画面内の点だけを見る
+                }
+
+                // 元の大きさに戻しても同じセッションで取れる
+                tw.ResizeClient(400, 300);
+                Sleep(200);
+                Image img(WGC_Session_Capture(w.p, &opt));
+                AssertStatus(WGC_STATUS_OK, WGC_Image_GetStatus(img.p));
+                Assert::AreEqual(400ul, static_cast<unsigned long>(WGC_Image_GetWidth(img.p)));
+                AssertStatus(WGC_STATUS_OK, WGC_Session_GetStatus(w.p));
+            }
+        }
+
+        // 新しいフレームを待っている間に仮想画面より大きくなった場合も、その Capture が全体を返す
+        TEST_METHOD(ResizeBeyondVirtualScreen_WhileWaitingNewFrame)
+        {
+            const int width = VirtualScreenWidth() + 600;
+            if (width > 16000)
+            {
+                Logger::WriteMessage(L"skipped: 仮想画面が広く、テクスチャの上限 (16384px) に収まらない");
+                return;
+            }
+            TestWindow tw(400, 300, kBlue);
+            Window w(WGC_Session_CreateForWindow(tw.Handle(), nullptr));
+            CaptureUntilCenter(w.p, WGC_REGION_CLIENT, kBlue);
+            Sleep(200);
+
+            DWORD status = WGC_STATUS_ERROR, captured = 0;
+            std::thread waiter([&] {
+                auto opt = Options(WGC_REGION_CLIENT, WGC_CAPTURE_WAIT_NEW_FRAME, 3000);
+                Image img(WGC_Session_Capture(w.p, &opt));
+                status = WGC_Image_GetStatus(img.p);
+                captured = WGC_Image_GetWidth(img.p);
+            });
+            Sleep(100);
+            tw.ResizeClient(width, 300);
+            waiter.join();
+            AssertStatus(WGC_STATUS_OK, status);
+            Assert::AreEqual(static_cast<unsigned long>(width), static_cast<unsigned long>(captured));
+        }
+
         TEST_METHOD(Minimized_ReturnsMinimized)
         {
             TestWindow tw(320, 240, kRed);
@@ -519,8 +596,12 @@ namespace wgcapture_tests
                 Image img(WGC_Session_Capture(w.p, &opt));
                 const DWORD rowBytes = WGC_Image_GetWidth(img.p) * 4;
                 dst.resize(static_cast<size_t>(rowBytes) * WGC_Image_GetHeight(img.p));
-                WGC_Image_CopyTo(img.p, dst.data(), rowBytes, static_cast<DWORD>(dst.size()));
+                const DWORD copied = WGC_Image_CopyTo(img.p, dst.data(), rowBytes, static_cast<DWORD>(dst.size()));
                 QueryPerformanceCounter(&t1);
+                // 失敗した (何もコピーしていない) 時間を計測値に含めない
+                AssertStatus(WGC_STATUS_OK, WGC_Image_GetStatus(img.p));
+                AssertStatus(WGC_STATUS_OK, copied);
+                Assert::AreEqual(static_cast<unsigned long>(tw.PhysicalClientSize().cx), static_cast<unsigned long>(WGC_Image_GetWidth(img.p)));
                 ms.push_back((t1.QuadPart - t0.QuadPart) * 1000.0 / freq.QuadPart);
                 Sleep(5);
             }
@@ -783,6 +864,47 @@ namespace wgcapture_tests
                 Assert::IsTrue(RgbNear(p, kGreen, 4) && p.a == 255.0f, ToText(p).c_str());
             }
             AssertCopyIsStable(w.p, WGC_FORMAT_BGR24, 3);
+        }
+
+        // 枠や角丸の縁などの半透明の画素でも、HDR から変換した 8bit の色が乗算済みアルファの範囲 (色 <= アルファ) に収まり、
+        // アルファで割って戻した色が SDR で受け取った画像とほぼ同じになる。アルファの値そのものは、OS が SDR と HDR で変えるので比べない。
+        // 角で枠とクライアント領域の色が混ざる一部の画素は、OS の混ぜ方が違うので色も一致しない。半透明の画素がない環境では何も確認できない
+        TEST_METHOD(Hdr_8bitTranslucentPixels_ArePremultiplied)
+        {
+            TestWindow tw(320, 240, RGB(255, 255, 255));
+            std::vector<uint8_t> px[2];
+            for (int hdr = 0; hdr < 2; ++hdr)
+            {
+                auto flags = WindowFlags(hdr ? WGC_SESSION_HDR : 0);
+                Window w(WGC_Session_CreateForWindow(tw.Handle(), &flags));
+                Image img = CaptureUntilCenter(w.p, WGC_REGION_WINDOW, RGB(255, 255, 255));
+                AssertStatus(WGC_STATUS_OK, WGC_Image_GetStatus(img.p));
+                px[hdr] = CopyPixels(img.p, 4);
+            }
+            Assert::IsFalse(px[0].empty());
+            Assert::AreEqual(px[0].size(), px[1].size());
+            int translucent = 0, over = 0, compared = 0, different = 0;
+            for (size_t i = 0; i < px[1].size(); i += 4)
+            {
+                const uint8_t* p = &px[1][i];
+                if (p[3] == 255)
+                    continue;
+                ++translucent;
+                over += std::max({p[0], p[1], p[2]}) > p[3];
+                const uint8_t* sdr = &px[0][i];
+                if (p[3] < 64 || sdr[3] < 64)
+                    continue; // アルファが小さいと、割って戻した色の誤差が大きい
+                int worst = 0;
+                for (int c = 0; c < 3; ++c)
+                    worst = std::max(worst, std::abs(p[c] * 255 / p[3] - sdr[c] * 255 / sdr[3]));
+                ++compared;
+                different += worst > 8;
+            }
+            const std::wstring msg = L"translucent " + std::to_wstring(translucent) + L", color > alpha " + std::to_wstring(over) +
+                                     L", different from SDR " + std::to_wstring(different) + L" / " + std::to_wstring(compared);
+            Logger::WriteMessage(msg.c_str());
+            Assert::AreEqual(0, over, msg.c_str());
+            Assert::IsTrue(different * 10 <= compared, msg.c_str());
         }
 
         TEST_METHOD(Hdr_Rgba16f_IsLinear)

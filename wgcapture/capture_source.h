@@ -64,9 +64,9 @@ namespace wgcapture
 
         // item / pool / session を作って開始する。MTA スレッドから呼ぶこと (Create 中、または closeMutex_ 保持中)
         bool Start(DWORD& status, HRESULT& hr);
-        // 見えない枠の幅がセッション開始時と変わっていたら (開始後の最大化・復元など) セッションを作り直す。
-        // 作り直しに失敗したらその理由を返し、hr に詳細を入れる。作り直しが不要だったときや成功したときは WGC_STATUS_OK
-        DWORD RestartIfFrameMoved(HRESULT& hr);
+        // 見えない枠の幅がセッション開始時と変わっていたら (開始後の最大化・復元など)、またはフレームがプールに収まらなくなったら、
+        // セッションを作り直す。作り直しに失敗したらその理由を返し、hr に詳細を入れる。作り直しが不要だったときや成功したときは WGC_STATUS_OK
+        DWORD RestartIfNeeded(HRESULT& hr);
         void OnFrameArrived(const winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool& pool, uint64_t generation);
         void OnItemClosed();
         void MarkDeviceLost(HRESULT hr);
@@ -106,14 +106,15 @@ namespace wgcapture
         std::chrono::steady_clock::time_point restartDeadline_{}; // 作り直した後、最初のフレームを少なくともこの時刻まで待つ
         bool restartPending_ = false; // 古いセッションは終了したが、まだ作り直せていない (次の Capture でまた試す)
         bool restartFailed_ = false;  // 作り直しに失敗し、もう試さない (以後の Capture はエラー)
-        // 先読み: 直前の Capture と同じ範囲を、フレーム到着時と Capture 直後にステージングへコピーしておく。
+        // 先読み: 直前の Capture と同じ範囲を、フレーム到着時と画像の解放時 (OnImageReleased) にステージングへコピーしておく。
         // 次の Capture は GPU コピーの完了を待たずに Map できる (低性能 GPU では 4K のコピーに 13〜18ms かかる)
         winrt::com_ptr<ID3D11Texture2D> ready_;
         D3D11_BOX readyBox_{};
         uint64_t readyFrame_ = 0;       // ready_ の内容のフレーム番号 (frameCount_ と同じなら最新)
         float readyWhiteScale_ = 1.0f;
         std::chrono::steady_clock::time_point stageUntil_{}; // この時刻まではフレーム到着時に先読みする (最後の Capture から一定時間)
-        winrt::Windows::Graphics::SizeInt32 poolSize_{};
+        winrt::Windows::Graphics::SizeInt32 poolSize_{}; // 次にフレームプールを作るときの大きさ (下限)
+        bool poolTooSmall_ = false; // 最新のフレームがプールに収まらず、切り詰められた (次の Capture で作り直す)
         bool closed_ = false;      // 対象ウィンドウが閉じられた
         bool stopped_ = false;     // Close() 済み
         bool deviceLost_ = false;
